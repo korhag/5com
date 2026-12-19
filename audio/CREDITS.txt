@@ -1,0 +1,94 @@
+Breakwater | Effects source index
+All source clips below were released under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+Edited to mono, trimmed and gain adjusted. Debris and machinery include stone samples 0-2 and synthesized fragments.
+
+steps.7z
+Fantozzi via qubodup
+https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
+
+wood.zip
+TinyWorlds
+https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud
+
+impact.zip
+Kenney
+https://kenney.nl/assets/impact-sounds
+
+interface.zip
+Kenney
+https://kenney.nl/assets/interface-sounds
+
+mini.zip
+hamsunqiu
+https://hamsunqiu.itch.io/military-sfx-mini-free-12-cc0-gun-explosion-sounds
+stone_0.wav <- steps / Fantozzi-footsteps/flac/Fantozzi-StoneL1.flac
+stone_1.wav <- steps / Fantozzi-footsteps/flac/Fantozzi-StoneL2.flac
+stone_2.wav <- steps / Fantozzi-footsteps/flac/Fantozzi-StoneL3.flac
+stone_3.wav <- steps / Fantozzi-footsteps/flac/Fantozzi-StoneR1.flac
+stone_4.wav <- steps / Fantozzi-footsteps/flac/Fantozzi-StoneR2.flac
+stone_5.wav <- steps / Fantozzi-footsteps/flac/Fantozzi-StoneR3.flac
+board_0.wav <- wood / wood01.ogg
+board_1.wav <- wood / wood02.ogg
+board_2.wav <- wood / wood03.ogg
+attack_0.wav <- mini / military_sfx_mini_free/assault_rifles/ar/ar_single_near_01.wav
+attack_1.wav <- mini / military_sfx_mini_free/assault_rifles/ar/ar_single_near_02.wav
+grenade_0.wav <- mini / military_sfx_mini_free/explosions/fx_exp/fx_exp_single_near_01.wav
+steel_0.wav <- impact / Audio/impactPlate_medium_000.ogg
+steel_1.wav <- impact / Audio/impactPlate_medium_001.ogg
+steel_2.wav <- impact / Audio/impactPlate_medium_002.ogg
+gear_0.wav <- impact / Audio/impactMetal_light_000.ogg
+gear_1.wav <- impact / Audio/impactMetal_light_001.ogg
+gear_2.wav <- impact / Audio/impactMetal_light_002.ogg
+hit_0.wav <- impact / Audio/impactSoft_heavy_000.ogg
+hit_1.wav <- impact / Audio/impactSoft_heavy_001.ogg
+hit_2.wav <- impact / Audio/impactSoft_heavy_002.ogg
+wood_0.wav <- impact / Audio/impactWood_heavy_000.ogg
+wood_1.wav <- impact / Audio/impactWood_heavy_001.ogg
+wood_2.wav <- impact / Audio/impactWood_heavy_002.ogg
+glass_0.wav <- impact / Audio/impactGlass_heavy_000.ogg
+glass_1.wav <- impact / Audio/impactGlass_heavy_001.ogg
+rubble_0.wav <- impact / Audio/impactMining_000.ogg
+rubble_1.wav <- impact / Audio/impactMining_001.ogg
+rubble_2.wav <- impact / Audio/impactMining_002.ogg
+metal_0.wav <- impact / Audio/impactMetal_heavy_000.ogg
+metal_1.wav <- impact / Audio/impactMetal_heavy_001.ogg
+metal_2.wav <- impact / Audio/impactMetal_heavy_002.ogg
+crane_0.wav <- impact / Audio/impactBell_heavy_000.ogg
+crane_1.wav <- impact / Audio/impactBell_heavy_001.ogg
+click_0.wav <- interface / Audio/switch_001.ogg
+click_1.wav <- interface / Audio/switch_002.ogg
+click_2.wav <- interface / Audio/switch_003.ogg
+turn_0.wav <- interface / Audio/toggle_001.ogg
+turn_1.wav <- interface / Audio/toggle_002.ogg
+restore_0.wav <- interface / Audio/click_001.ogg
+deny_0.wav <- interface / Audio/close_001.ogg
+start_0.wav <- interface / Audio/confirmation_001.ogg
+rain.wav <- generated rainfall plus steel_0/1/2 and crane_0
+
+# CC0 license audit trail (each file's source page)
+
+pistols/pi_hand/pi_hand_single_near_01.wav
+  https://freesound.org/people/LeMudCrab/sounds/163456/
+pistols/pi_rev/pi_rev_single_near_01.wav
+  https://freesound.org/people/reishugo/sounds/346904/
+assault_rifles/ar/ar_single_near_01.wav
+  https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/855841/
+assault_rifles/ar/ar_single_near_02.wav
+  https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/855842/
+sniper_rifles/sr/sr_single_near_03.wav
+  https://freesound.org/people/qubodup/sounds/855606/
+sniper_rifles/sr/sr_single_near_04.wav
+  https://freesound.org/people/qubodup/sounds/855607/
+shotguns/sg/sg_single_near_01.wav
+  https://freesound.org/people/LeMudCrab/sounds/163455/
+shotguns/sg/sg_single_near_02.wav
+  https://freesound.org/people/Zott820/sounds/370344/
+explosions/fx_exp/fx_exp_single_far_01.wav
+  https://freesound.org/people/qubodup/sounds/162363/
+explosions/fx_exp/fx_exp_single_near_01.wav
+  https://freesound.org/people/florianreichelt/sounds/563010/
+machine_guns/mg/mg_single_near_01.wav
+  https://freesound.org/people/sidohzen/sounds/165809/
+battle_rifles/br/br_single_near_01.wav
+  https://opengameart.org/content/gunshot-sounds

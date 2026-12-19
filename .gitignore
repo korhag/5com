@@ -1,0 +1,49 @@
+# Godot cache and local export templates. Keep *.import, *.uid and export_presets.cfg.
+.godot/
+/.build/
+*.tpz
+
+# Generated packages, captures and other export directories
+/dist/
+/screens/
+/build/
+/builds/
+/export/
+/exports/
+
+# Exports saved directly in the project root
+/*.exe
+/*.pck
+/*.x86_64
+/*.arm64
+/*.app/
+/*.dmg
+/*.apk
+/*.aab
+/*.ipa
+/*.zip
+
+# Local export credentials and signing keys
+export_credentials.cfg
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.key
+*.mobileprovision
+
+# Python environments and caches for the asset generators
+.venv/
+__pycache__/
+*.pyc
+
+# Local editor settings, OS metadata and temporary files
+.vscode/
+.idea/
+.vs/
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+*.tmp
+*.log

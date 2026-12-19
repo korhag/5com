@@ -1,0 +1,102 @@
+extends SceneTree
+## Exercise the same UI hit areas used by the mouse.
+var game
+var failures := 0
+var count := 0
+
+func _initialize():
+	check_inputs.call_deferred()
+
+func check(condition:bool, label:String):
+	count += 1
+	if not condition:
+		failures += 1
+		printerr("FAIL: ",label)
+
+func click(p:Vector2):
+	var event := InputEventMouseButton.new()
+	event.position = p
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = true
+	game._input(event)
+
+func redraw():
+	game.hud.queue_redraw()
+	await process_frame
+	await process_frame
+
+func check_inputs():
+	game = preload("res://main.tscn").instantiate()
+	game.settings_path = "user://input_%d.cfg" % Time.get_ticks_usec()
+	root.add_child(game)
+	game.set_process(false)
+	await redraw()
+	check(not game.visible and game.hud.is_visible_in_tree(),"painted menu covers the 3D world")
+	click(game.hud.zones.settings.get_center())
+	await redraw()
+	check(game.hud.zones.has("mute") and game.hud.zones.has("music"),"separate sound and music controls")
+	for group in ["effects","interface","ambient","music"]:
+		var track:Rect2 = game.hud.volume_track(group)
+		click(track.get_center())
+		check(game.sound.levels[group]==50,"set "+group+" volume")
+	var drag := InputEventMouseMotion.new()
+	drag.button_mask = MOUSE_BUTTON_MASK_LEFT
+	drag.position = game.hud.volume_track("music").position
+	game._input(drag)
+	click(game.hud.zones.mute.get_center())
+	check(game.sound.muted and game.sound.levels.music==0 and game.sound.levels.effects==50,"drag to zero and mute independently")
+	var saved := ConfigFile.new()
+	check(saved.load(game.settings_path)==OK and saved.get_value("mix","music")==0 and saved.get_value("mix","interface")==50,"saved volume mix")
+	for state in [1,2,0]:
+		click(game.hud.zones.radio.get_center())
+		check(game.radio.mode==state and saved.load(game.settings_path)==OK and saved.get_value("audio","radio")==state,"radio setting persists")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(game.settings_path))
+	click(game.hud.zones.back.get_center())
+	await redraw()
+	click(game.hud.zones.start.get_center())
+	check(game.screen=="mission","deploy")
+	game.move_view(.1)
+	await redraw()
+	check(game.ground.board.is_visible_in_tree() and not game.reachable.is_empty(),"movement marks return after the title")
+	check(game.ground.board.mesh.get_surface_count()==1,"movement boundaries batched")
+	check(game.reachable.keys().all(func(tile):return tile in game.sim.explored),"no routes shown through unknown terrain")
+	var initial_zoom:float = game.zoom
+	game.zoom = 28
+	game.camera_pose()
+	for member in game.crew:
+		var model = member.get_meta(&"character")
+		check(model.bones.get_bone_count()==20 and model.body.mesh==model.meshes[1],"lightweight rig at a distance")
+		check(model.meshes[1].surface_get_array_index_len(0)<model.meshes[0].surface_get_array_index_len(0),"lower triangle count")
+	game.zoom = initial_zoom
+	game.camera_pose()
+	check(game.crew.all(func(member):return not member.get_meta(&"character").far),"full cast detail at mission zoom")
+	check(game.fog.visible and game.fog.data.get_pixel(9,9).r==0,"customs is hidden")
+	check(not game.crew[6].visible and not game.controls.visible,"no hidden markers")
+	check(game.fog.data.get_pixel(11,26).r==1,"squad visible")
+	var initial = game.sim.dump()
+	click(game.hud.zones.waypoint.get_center())
+	check(game.goal==game.point(game.sim.case_cell) and initial==game.sim.dump(),"waypoint doesn't spend actions")
+	click(game.hud.zones.badge1.get_center())
+	check(game.selected==1,"ally health bar")
+	game.update_mouse(game.hud.zones.badge4.get_center())
+	check(game.chosen=="attack" and game.hover==game.sim.units[4].pos,"enemy health bar")
+	game.handle("unit0")
+	var corner := Vector2i(10,24)
+	game.update_mouse(game.project(game.point(corner)+Vector3.UP*.49))
+	check(game.hover==corner and game.chosen=="attack","pick top of object")
+	var tile := Vector2i(11,25)
+	for i in 4:
+		game.angle = PI/4+i*PI/2
+		game.camera_pose()
+		check(game.tile_at(game.project(game.point(tile)))==tile,"ground picking at angle "+str(i))
+	game.angle = PI/4
+	game.camera_pose()
+	game.handle("unit0")
+	click(game.project(game.point(tile)))
+	check(game.sim.units[0].pos==tile,"click-to-move")
+	print("Input checks: %d, failures: %d" % [count,failures])
+	quit(1 if failures else 0)
+
+func _process(_dt):
+	if Engine.get_process_frames()>90: quit(1)
+	return false
