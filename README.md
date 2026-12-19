@@ -1,6 +1,10 @@
-# Breakwater · The Last Ferry · v0.5
+# Breakwater · The Last Ferry
 
 A single-player Windows tactics game. Start **Breakwater.exe**, select **Deploy Squad**, and bring the case from Customs to the ferry. The game runs offline and does not require the Godot editor. The four soldiers have two action points each per turn. There is no countdown.
+
+The opening screen shows your installed version. On a normal launch the game checks [GitHub Releases](https://github.com/korhag/5com/releases) once in the background. If a newer stable version is available, **Open GitHub** opens that release in your browser. Choose **Not Now** or press **Esc** to dismiss the offer for this session. You can play offline. Nothing is downloaded or installed automatically.
+
+**F11** and **Settings → Fullscreen** change the same saved preference. The game remembers your display mode, window size, graphics preset, FPS display, animation speed, audio mix, mute and radio chatter across launches. These preferences live in `user://settings.cfg`, independently of your mission checkpoint.
 
 ## The harbor at dusk
 
@@ -43,10 +47,18 @@ See [the ranked backlog](BACKLOG.md) for 15 proposed improvements.
 
 Use Godot 4.5.1 Standard x64 with its Compatibility renderer. Import `project.godot` and press F5. All game assets are included in the source package. No add-ons are required.
 
+### Version history
+
+See [CHANGELOG.md](CHANGELOG.md) for the history. After each distinct change, run `python bump_version.py "Describe the change in one sentence."` from the source folder. This increments the patch number in `project.godot` and adds a dated entry. Keep both files together in Git. Rebuilding the same code keeps the same version.
+
+To offer an update, publish a stable release on `korhag/5com` with the matching `vMAJOR.MINOR.PATCH` tag and attach the Windows ZIP. Mark it as the latest release. A commit or Git tag alone does not trigger a prompt.
+
+### Building the game
+
 The deterministic rules and checkpoint data live in `sim.gd`. The controller replays actions as animations. A 32×32 visibility texture drives the fog. Static harbor surfaces are batched, and a small shared texture supplies lantern lighting. The squad cards read from a single painted portrait sheet.
 
 The cast uses original skinned GLB models with 20 bones and two levels of detail. The game switches to the lighter meshes at wide zoom. To regenerate both sets, run `python modeling/cast.py`. To recreate the two stereo loops, run `python audio/compose.py`. Both tools use the Python standard library. The additional effects are already bundled. To regenerate them, install NumPy, SoundFile and py7zr, place the five archives named in `audio/CREDITS.txt` in a separate working directory and run `audio/prepare.py` by its absolute path from there. Reimport the project after running them. See `art/Prompts.md` in the source package for the artwork and `LICENSES.md` for credits.
 
-To build a new Windows package, run `./build.ps1 -Godot 'path-to-godot-console.exe'` in PowerShell. If needed, supply `-Templates 'path-to-Godot_v4.5.1-stable_export_templates.tpz'` from the [matching release](https://godotengine.org/download/archive/4.5.1-stable/). The script uses a local copy of the release template under .build, imports assets, runs the tests and writes both Windows and source archives to `dist`.
+To build a new Windows package, run `./build.ps1 -Godot 'path-to-godot-console.exe'` in PowerShell. If needed, supply `-Templates 'path-to-Godot_v4.5.1-stable_export_templates.tpz'` from the [matching release](https://godotengine.org/download/archive/4.5.1-stable/). The script checks that the latest changelog entry matches the project version, imports assets, runs the tests and writes versioned Windows and source archives to `dist`. Both include the changelog.
 
 For a short diagnostic, pass `-- --benchmark=30` to the game executable. For repeatable in-engine visual checks pass `-- --capture=screens` with an existing screens folder in the working directory. The scripts in tests run with `godot --headless --script tests/<name>.gd` after import. The controller test can also capture the mission in a rendered run using `--script tests/controller_test.gd -- --pictures`.

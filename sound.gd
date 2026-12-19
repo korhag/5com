@@ -71,7 +71,6 @@ func loop_track(track:AudioStreamWAV) -> AudioStreamPlayer:
 	player.stream = track
 	player.volume_db = -65.0
 	add_child(player)
-	player.play()
 	return player
 
 func mix_harbor(dt:float,menu:bool):
@@ -127,6 +126,12 @@ func set_level(group:String, value:int):
 func set_mute(value:bool):
 	muted = value
 	if ambience:
-		for player in [ambience,music,rain]: player.stream_paused = value
+		# Start only after settings load. Release the playbacks while muted.
+		for player in [ambience,music,rain]:
+			if muted and player.playing:
+				player.set_meta(&"resume_time",player.get_playback_position())
+				player.stop()
+			elif not muted and not player.playing:
+				player.play(player.get_meta(&"resume_time",0.0))
 	if muted:
 		for player in channels: player.stop()

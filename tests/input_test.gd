@@ -25,13 +25,24 @@ func redraw():
 	await process_frame
 	await process_frame
 
-func check_inputs():
+func launch(settings_path:String):
 	game = preload("res://main.tscn").instantiate()
-	game.settings_path = "user://input_%d.cfg" % Time.get_ticks_usec()
+	game.settings_path = settings_path
 	root.add_child(game)
 	game.set_process(false)
 	await redraw()
+
+func check_inputs():
+	var path := "user://input_%d.cfg" % Time.get_ticks_usec()
+	await launch(path)
 	check(not game.visible and game.hud.is_visible_in_tree(),"painted menu covers the 3D world")
+	check(game.version==ProjectSettings.get_setting("application/config/version"),"menu uses the game version")
+	game.update_tag = "v1.0.0"
+	await redraw()
+	check(game.hud.zones.has("view_update") and game.hud.zones.has("later"),"show update choices")
+	click(game.hud.zones.later.get_center())
+	await redraw()
+	check(game.update_tag=="" and not game.hud.zones.has("view_update"),"dismiss update")
 	click(game.hud.zones.settings.get_center())
 	await redraw()
 	check(game.hud.zones.has("mute") and game.hud.zones.has("music"),"separate sound and music controls")
@@ -50,8 +61,20 @@ func check_inputs():
 	for state in [1,2,0]:
 		click(game.hud.zones.radio.get_center())
 		check(game.radio.mode==state and saved.load(game.settings_path)==OK and saved.get_value("audio","radio")==state,"radio setting persists")
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(game.settings_path))
-	click(game.hud.zones.back.get_center())
+	for option in ["radio","preset","speed","frames","fullscreen"]:
+		click(game.hud.zones[option].get_center())
+	check(game.fullscreen and saved.load(path)==OK and saved.get_value("view","fullscreen"),"menu saves fullscreen")
+	game.free()
+	await launch(path)
+	check(game.fullscreen and game.performance==1 and game.quick and game.show_fps,"display and speed survive a restart")
+	check(game.muted and game.sound.muted and game.radio.mode==1,"mute and radio survive a restart")
+	check(game.sound.levels=={"music":0,"ambient":50,"effects":50,"interface":50},"all volume levels survive a restart")
+	var f11 := InputEventKey.new()
+	f11.keycode = KEY_F11
+	f11.pressed = true
+	game._input(f11)
+	check(not game.fullscreen and saved.load(path)==OK and not saved.get_value("view","fullscreen"),"F11 saves windowed mode")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	await redraw()
 	click(game.hud.zones.start.get_center())
 	check(game.screen=="mission","deploy")

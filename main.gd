@@ -10,6 +10,9 @@ const Ground = preload("res://ground.gd")
 const Benchmark = preload("res://benchmark.gd")
 const Weather = preload("res://weather.gd")
 const Mist = preload("res://fog.gd")
+const ReleaseCheck = preload("res://release_check.gd")
+var version: String = ProjectSettings.get_setting("application/config/version")
+var update_tag := ""
 var save_path := "user://ferry.dat"
 var settings_path := "user://settings.cfg"
 const INVALID = Vector2i(-1,-1)
@@ -71,6 +74,9 @@ var elapsed := 0.0
 var ai_delay := 0.0
 var dragging := false
 var performance := 0
+var fullscreen := false
+var maximized := false
+var windowed_size := Vector2i.ZERO
 var muted := false
 var volume_drag := ""
 var quick := false
@@ -92,6 +98,10 @@ func _ready():
 	DisplayServer.window_set_min_size(Vector2i(960,540))
 	var cfg := ConfigFile.new()
 	cfg.load(settings_path)
+	fullscreen = cfg.get_value("view","fullscreen",get_window().mode in [Window.MODE_FULLSCREEN,Window.MODE_EXCLUSIVE_FULLSCREEN])
+	maximized = cfg.get_value("view","maximized",get_window().mode==Window.MODE_MAXIMIZED)
+	var saved_size = cfg.get_value("view","window_size",Vector2i.ZERO)
+	if saved_size is Vector2i: windowed_size = saved_size
 	performance = clampi(int(cfg.get_value("view","preset",0)),0,2)
 	radio.mode = clampi(int(cfg.get_value("audio","radio",0)),0,2)
 	muted = cfg.get_value("audio","mute",false)
@@ -100,6 +110,9 @@ func _ready():
 		sound.set_level(group,int(cfg.get_value("mix",group,sound.levels[group])))
 	quick = cfg.get_value("play","quick",false)
 	show_fps = cfg.get_value("view","fps",false)
+	if get_tree().current_scene==self and DisplayServer.get_name()!="headless":
+		restore_window()
+		get_window().close_requested.connect(save_settings)
 	can_load = FileAccess.file_exists(save_path)
 	init_view()
 	add_child(port)
@@ -136,7 +149,12 @@ func _ready():
 			start_benchmark(float(arg.get_slice("=",1)) if "=" in arg else 600.0)
 		if arg=="--mission":
 			begin()
-	print("Breakwater | ", RenderingServer.get_video_adapter_name()," | ",DisplayServer.window_get_size(), " | preset ",performance)
+	if screen=="title" and qa=="" and DisplayServer.get_name()!="headless" and get_tree().current_scene==self:
+		var releases := ReleaseCheck.new()
+		add_child(releases)
+		releases.update_available.connect(func(tag:String): update_tag = tag)
+		releases.check(version)
+	print("Breakwater v",version," | ", RenderingServer.get_video_adapter_name()," | ",DisplayServer.window_get_size(), " | preset ",performance)
 
 func init_view():
 	var env := battle_env
@@ -173,15 +191,46 @@ func apply_settings(save := true):
 	sound.set_mute(muted)
 	if save: save_settings()
 
+func remember_window():
+	if DisplayServer.get_name()=="headless": return
+	var win := get_window()
+	# Never replace the windowed dimensions with the screen size or a minimized window.
+	if win.mode==Window.MODE_WINDOWED:
+		windowed_size = win.size
+		maximized = false
+	elif win.mode==Window.MODE_MAXIMIZED:
+		maximized = true
+
+func restore_window():
+	if DisplayServer.get_name()=="headless": return
+	var win := get_window()
+	if win.mode==Window.MODE_WINDOWED and windowed_size.x>0 and windowed_size.y>0:
+		var available := DisplayServer.screen_get_usable_rect(win.current_screen).size
+		if available.x>0 and available.y>0:
+			win.size = windowed_size.min(available)
+			win.move_to_center()
+	if fullscreen:
+		win.mode = Window.MODE_FULLSCREEN
+	elif maximized:
+		win.mode = Window.MODE_MAXIMIZED
+	else:
+		win.mode = Window.MODE_WINDOWED
+
 func save_settings():
+	remember_window()
 	var cfg := ConfigFile.new()
 	cfg.set_value("view","preset",performance)
 	cfg.set_value("view","fps",show_fps)
+	cfg.set_value("view","fullscreen",fullscreen)
+	cfg.set_value("view","maximized",maximized)
+	cfg.set_value("view","window_size",windowed_size)
 	cfg.set_value("play","quick",quick)
 	cfg.set_value("audio","mute",muted)
 	cfg.set_value("audio","radio",radio.mode)
 	for group in sound.levels: cfg.set_value("mix",group,sound.levels[group])
-	cfg.save(settings_path)
+	if cfg.save(settings_path)!=OK:
+		push_warning("Could not save settings to "+settings_path)
+		notify("Couldn't save settings.")
 
 func adjust_volume(x:float):
 	var track:Rect2 = hud.volume_track(volume_drag)
@@ -619,7 +668,16 @@ func handle(key: String):
 	if not key.begins_with("unit"): sound.cue("click")
 	match key:
 		"start": begin()
-		"exit": get_tree().quit()
+		"exit":
+			save_settings()
+			get_tree().quit()
+		"view_update":
+			if screen=="title" and update_tag!="":
+				if OS.shell_open(ReleaseCheck.RELEASE_PAGE+update_tag)==OK:
+					update_tag = ""
+				else:
+					notify("Couldn't open GitHub. Please try again.")
+		"later": update_tag = ""
 		"resume": screen = "mission"
 		"title": title()
 		"pause": screen = "pause"
@@ -646,8 +704,10 @@ func handle(key: String):
 			show_fps = not show_fps
 			apply_settings()
 		"fullscreen":
-			var win := get_window()
-			win.mode = Window.MODE_WINDOWED if win.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+			remember_window()
+			fullscreen = not fullscreen
+			restore_window()
+			save_settings()
 		"bench": start_benchmark(600.0)
 		"objective": goal = point(objective())
 		"crane","waypoint":
@@ -694,7 +754,8 @@ func _input(event: InputEvent):
 		var code: int = event.physical_keycode if event.physical_keycode else event.keycode
 		if event.keycode==KEY_ESCAPE:
 			match screen:
-				"title": return
+				"title":
+					if update_tag!="": handle("later")
 				"mission":
 					if mode!="move": set_mode("move")
 					else: handle("pause")

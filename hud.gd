@@ -231,8 +231,26 @@ func title_screen():
 			text_at(row[1],x+18,sy+32,21,GOLD if hot else WHITE,true)
 			if hot: icon("next",x+270,sy+25,GOLD,.8)
 			rule(x,sy+50,293)
-	text_at("F11   FULLSCREEN",x,h-35,15,SOFT,true)
-	text_at("V 0.5",w-35,h-35,15,WHITE,true,2)
+	text_at("F11   FULLSCREEN",x,h-43,17,SOFT,true)
+	var badge_width := 112.0+TITLE.get_string_size(game.version,HORIZONTAL_ALIGNMENT_LEFT,-1,28).x
+	var left := w-36-badge_width
+	panel(left,h-75,badge_width,44,DEEP)
+	rect(left,h-75,3,44,GOLD)
+	text_at("VERSION",left+18,h-46,18,TEAL,true)
+	text_at(game.version,w-54,h-43,28,WHITE,true,2)
+	if game.update_tag!="": update_prompt()
+
+func update_prompt():
+	var question := "Get version %s from GitHub?" % game.update_tag.trim_prefix("v")
+	var width := maxf(410,BODY.get_string_size(question,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x+48)
+	var x := w-36-width
+	var y := h-256
+	panel(x,y,width,167,NAVY,14)
+	rect(x,y,width,3,GOLD)
+	text_at("UPDATE AVAILABLE",x+22,y+42,28,GOLD,true)
+	text_at(question,x+22,y+73,20)
+	menu_row("view_update","OPEN GITHUB",x+22,y+94,width-214,true)
+	menu_row("later","NOT NOW",x+width-180,y+94,158)
 
 func portrait(id:int,area:Rect2,alive:bool):
 	var cut := PORTRAITS.get_size()*.5
@@ -259,7 +277,7 @@ func modal():
 			header = "Settings"
 			subtitle = "BREAKWATER    /    OPTIONS"
 			rows = [["preset","GRAPHICS",["Performance  •  720p","Balanced  •  900p","High  •  1080p"][game.performance]],
-				["fullscreen","FULLSCREEN","On" if get_window().mode==Window.MODE_FULLSCREEN else "Off"],
+				["fullscreen","FULLSCREEN","On" if game.fullscreen else "Off"],
 				["speed","ANIMATION SPEED","Fast" if game.quick else "Normal"],
 				["mute","ALL AUDIO","Off" if game.muted else "On"],
 				["music","MUSIC"],["ambient","AMBIENCE"],
