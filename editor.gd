@@ -99,14 +99,18 @@ func refresh():
 	for p in a.terrain: image.set_pixelv(p,color_cache[a.terrain[p]])
 	for p in b.rooms: image.set_pixelv(p,color_cache.room)
 	for p in b.solid:
+		if L.upstairs(p): continue
 		if a.terrain.get(p)!="water": image.set_pixelv(p,color_cache.block)
 	for p in b.doors:
 		if L.inside(a,p): image.set_pixelv(p,color_cache.door)
 	for p in b.props:
+		if L.upstairs(p): continue
 		var o:Dictionary = b.props[p]
 		image.set_pixelv(p,color_cache[o.kind])
 		if o.kind=="car": image.set_pixelv(p+(Vector2i.RIGHT if o.axis=="x" else Vector2i.DOWN),color_cache.car)
 	for p in b.lamps: image.set_pixelv(p,GOLD)
+	for p in b.stairs:
+		if not L.upstairs(p): image.set_pixelv(p,GOLD)
 	raster = ImageTexture.create_from_image(image)
 	if partner not in session.a.crews or partner==session.group: partner = other_crew()
 	queue_redraw()
@@ -124,7 +128,7 @@ func fit():
 	queue_redraw()
 
 func center(p:Vector2i):
-	origin = viewport.get_center()-(Vector2(p)+Vector2(.5,.5))*pitch
+	origin = viewport.get_center()-(Vector2(L.footprint(p))+Vector2(.5,.5))*pitch
 
 func limit_pan():
 	# Keep the board in reach even when opening at a corner spawn.
@@ -146,10 +150,10 @@ func tile(p:Vector2) -> Vector2i:
 	return Vector2i(((p-origin)/pitch).floor())
 
 func loc(p:Vector2i) -> Vector2:
-	return origin+(Vector2(p)+Vector2(.5,.5))*pitch
+	return origin+(Vector2(L.footprint(p))+Vector2(.5,.5))*pitch
 
 func bounds(p:Vector2i,span:=Vector2i.ONE) -> Rect2:
-	return Rect2(origin+Vector2(p)*pitch,Vector2(span)*pitch)
+	return Rect2(origin+Vector2(L.footprint(p))*pitch,Vector2(span)*pitch)
 
 func chip(key:String,label:String,x:float,y:float,width:float,on:=false,accent:=false,height:=32.):
 	zone(key,x,y,width,height)
@@ -192,6 +196,11 @@ func draw_board():
 			elif pitch>=16 and o.kind not in ["room","lamp"]:
 				text_at("+" if o.kind=="aid" else o.kind.left(1).to_upper(),box.get_center().x,box.get_center().y+5,14,NAVY,true,1)
 	for p in L.bays(a): draw_rect(bounds(p).grow(-.6),Color("c99246b2"))
+	if pitch>=14:
+		for p in session.board.stairs:
+			if L.upstairs(p): continue
+			var at := loc(p)
+			text_at("↑",at.x,at.y+5,14,INK,true,1)
 	if a.crane!=L.NONE: flag(a.crane,"C",TEAL)
 	if a.mission=="case":
 		draw_rect(bounds(a.exit,Vector2i(4,2)),GOLD,false,2.)
@@ -223,6 +232,7 @@ func draw_board():
 		if u.crew>=0 and pitch>=11:
 			draw_line(at+Vector2(u.facing).normalized()*size_dot,at+Vector2(u.facing).normalized()*pitch*.73,tint,2.,true)
 		if chosen_actor: draw_circle(at,size_dot+4,WHITE,false,2,true)
+		if L.upstairs(p) and pitch>=11: text_at("2F",at.x,at.y-size_dot-3,13,GOLD,true,1)
 	if session.old and not session.starting:
 		# Read the paused battle by identity. The starts view remains intact.
 		for key in session.old.actor_ids:
@@ -434,7 +444,7 @@ func draw_inspector():
 			if actor and id<4: title = ["Mina","Arda","Nora","Cem"][id]
 			text_at(title,x,353,22,WHITE,true)
 			var p:Vector2i = session.position(id) if actor else o.p
-			text_at(str(p),x+229,352,16,SOFT,false,2)
+			text_at(("2F " if L.upstairs(p) else "")+str(L.footprint(p)),x+229,352,16,SOFT,false,2)
 			chip("tool/move","Move",x,375,110,tool=="move")
 			chip("rotate","Rotate",x+116,375,110)
 			if not actor or id>=4:
@@ -443,10 +453,14 @@ func draw_inspector():
 			if actor and id>=4:
 				chip("tool/waypoint","Waypoint",x,461,110,tool=="waypoint")
 				chip("route","Reset route",x+116,461,110)
-				text_at("%d patrol points"%o.route.size(),x,525,16,SOFT)
+				if o.crew>=0 and L.footprint(p)+L.UP in session.board.upper:
+					chip("guard_floor","Move downstairs" if L.upstairs(p) else "Move upstairs",x,501,226,L.upstairs(p))
+				else: text_at("%d patrol points"%o.route.size(),x,525,16,SOFT)
 			elif not actor and o.kind in ["room","block"]:
 				chip("tool/resize","Set far corner",x,461,226,tool=="resize")
 				text_at("%d × %d tiles"%[o.span.x,o.span.y],x,525,16,SOFT)
+				if o.kind=="room":
+					chip("storeys","Floors    /    %d    ›"%o.get("storeys",1),x,539,226,o.get("storeys",1)==2)
 		else:
 			text_at("Click a unit or structure.",x,353,16,SOFT)
 			text_at("Drag a selection to move it.",x,381,16,SOFT)
@@ -589,7 +603,9 @@ func action(key:String,direction:=1,confirmed:=false):
 		"apply","store":
 			var dest := "active" if key=="apply" else "preset"+str(preset)
 			if Session.replace(session.folder+dest+".rules",rule_set):
-				if key=="apply": game.rules = rule_set.duplicate()
+				if key=="apply":
+					game.rules = rule_set.duplicate()
+					game.deployment_setting = ""
 				status = "Rules saved for future deployments" if key=="apply" else "Preset saved"
 			else: warning = "Could not save these rules"
 		"recall":
@@ -624,6 +640,25 @@ func action(key:String,direction:=1,confirmed:=false):
 				"mission": a.mission = value
 				"exit_kind": a.exit_kind = cycle(L.EXITS,a.exit_kind,direction)
 				"setting": a.setting = cycle(["indoor","mixed","outdoor"],a.setting,direction)
+				"storeys":
+					var room:Dictionary = a.objects[id]
+					if mini(room.span.x,room.span.y)<7:
+						warning = "Two floors need a room at least 7 × 7"
+						return
+					if room.get("storeys",1)==2:
+						for p in session.board.upper:
+							if session.board.upper[p]==id and (p in session.board.reserved or p in session.live.values()):
+								warning = "Move upstairs units and patrol points off this floor first"
+								return
+					room.storeys = 3-room.get("storeys",1)
+				"guard_floor":
+					var at:Vector2i = session.position(id)
+					var target := at-L.UP if L.upstairs(at) else at+L.UP
+					if target in session.board.solid or target in session.board.claimed:
+						warning = "Choose a clear tile on the other floor"
+						return
+					if session.starting: a.actors[id].p = target
+					else: session.live[id] = target
 				"remove_crane": a.crane = L.NONE
 				"disband": session.remove_crew(g)
 				"rival","link": session.relationship(partner,key=="link")

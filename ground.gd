@@ -71,20 +71,24 @@ func refresh(game):
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var sim = game.sim
+	var layout = preload("res://layout.gd")
+	board.position = Vector3(-layout.UP.x,layout.RISE,0) if game.upper_view else Vector3.ZERO
 	var one := Color("99dbdf")
 	var two := Color("e7b96c")
 	var colors := [one,one,two]
 	var offsets = [Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT]
-	if sim.exchange and sim.search_hint()!=game.INVALID:
+	if sim.exchange and not game.upper_view and sim.search_hint()!=game.INVALID:
 		var center:Vector2i = sim.search_hint()
 		for i in 12:
 			for j in [-6,5]:
 				for offset in [Vector2i(i-6,j),Vector2i(j,i-6)]:
 					rect(tool,Vector2(center+offset),Vector2(.64,.64),Color("e7b96c70"),.015)
-	for exit in sim.exits: rect(tool,Vector2(exit),Vector2(.95,.95),Color("d3b36992"),.019)
+	if not game.upper_view:
+		for exit in sim.exits: rect(tool,Vector2(exit),Vector2(.95,.95),Color("d3b36992"),.019)
 	if sim.exchange and sim.concealed and game.ready_for_orders() and not game.reachable.is_empty():
 		var danger:Dictionary = sim.danger_tiles()
 		for tile in danger:
+			if not game.on_floor(tile): continue
 			rect(tool,Vector2(tile),Vector2(.96,.96),Color("ff674725"),.026)
 			# The inset dashed perimeter remains distinct from the solid AP line.
 			for d in offsets:

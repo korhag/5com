@@ -99,11 +99,12 @@ void fragment() {
 		vec2 streak = position.xz*vec2(.21,1.78);
 		float ripple = texture(wear,streak+vec2(.012,.074)*TIME).r;
 		float pool = 1.-smoothstep(.31,.54,stain);
-		float glint = smoothstep(.48,.83,ripple)*(.31+.69*pool);
-		// Leave islands of amber on cobbles and tarmac, with cooler wet seams.
-		EMISSION = vec3(1.,.57,.23)*sodium*(.18+.49*wash+glint*.73);
-		EMISSION += vec3(.039,.083,.146)*pool*(.14+glint*.84);
-		EMISSION += vec3(.46,.68,.97)*lightning*glint*(.21+.57*pool);
+		float glint = smoothstep(.56,.86,ripple)*(.21+.79*pool);
+		// Let the surface pigment absorb the lamp. Only the shallow pools
+		// pick up a broken reflection under the rain.
+		EMISSION = vec3(1.,.63,.34)*sodium*(.036+wash*.48+glint*.225);
+		EMISSION += vec3(.028,.059,.093)*pool*(.12+glint*.65);
+		EMISSION += vec3(.39,.57,.82)*lightning*glint*(.14+.42*pool);
 	}
 	ALBEDO = clamp(wash,vec3(.019),vec3(.91));
 	ROUGHNESS = .94;

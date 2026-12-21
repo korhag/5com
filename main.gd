@@ -16,8 +16,13 @@ var legacy_path := "user://ferry.dat"
 var save_path := "user://exchange.dat"
 var current_path := ""
 const Generator = preload("res://generator.gd")
+const Layout = preload("res://layout.gd")
+var upper_view := false
 var rules := Generator.DEFAULTS.duplicate()
 var recent := []
+# A title choice lasts for the session. Never overwrite a saved F2 preset.
+var deployment_setting := ""
+var last_settings := []
 var fixed_map := false
 var editor
 const Editor = preload("res://editor.gd")
@@ -167,7 +172,9 @@ func _setup_mission():
 	port.build(sim.exchange,sim)
 	sound.hall = Rect2i(43,40,11,10) if sim.exchange else Rect2i(6,7,7,6)
 	sound.interiors = {}
+	weather.visible = true
 	if sim.exchange and not sim.layout.is_empty():
+		weather.visible = sim.layout.setting!="indoor"
 		sound.hall = Rect2i(0,0,sim.extent,sim.extent) if sim.layout.setting=="indoor" else Rect2i()
 		sound.interiors = sim.board.covered
 	for u in sim.units:
@@ -290,8 +297,22 @@ func adjust_volume(x:float):
 	sound.set_level(volume_drag,roundi((x-track.position.x)*100./track.size.x))
 	hud.queue_redraw()
 
+func on_floor(c:Vector2i) -> bool:
+	return Layout.upstairs(c)==upper_view
+
 func point(c: Vector2i) -> Vector3:
+	if Layout.upstairs(c): return Vector3(c.x-Layout.UP.x,Layout.RISE,c.y)
 	return Vector3(c.x,0,c.y)
+
+func change_view(up:bool):
+	upper_view = up
+	focus.y = Layout.RISE if up else 0.
+	goal.y = focus.y
+	hover = INVALID
+	floor_hover = INVALID
+	ground.clear_fx()
+	clear_cutaways()
+	camera_pose()
 
 func project(v: Vector3) -> Vector2:
 	return camera.unproject_position(v)
@@ -308,7 +329,7 @@ func sync_props():
 		var p: Dictionary = sim.props[c]
 		if p.get("trailing",false): continue
 		var health:int = p.hp if show_all else sim.observed_hp.get(c,-1)
-		if health<0:
+		if health<0 or not on_floor(c):
 			if c in props: props[c].hide()
 			continue
 		show_prop(c,health)
@@ -329,7 +350,7 @@ func cover_stance(u:Dictionary,body:Node3D,snap:bool):
 	var nearest := INF
 	var threat := Vector2.ZERO
 	for other in sim.units:
-		if not sim.hostile(u,other) or other.hp<=0 or other.pos not in sim.visible: continue
+		if not on_floor(other.pos) or not sim.hostile(u,other) or other.hp<=0 or other.pos not in sim.visible: continue
 		var distance:float = u.pos.distance_squared_to(other.pos)
 		if distance<nearest:
 			threat = Vector2(other.pos-u.pos).normalized()
@@ -372,50 +393,61 @@ func cover_stance(u:Dictionary,body:Node3D,snap:bool):
 	kit.set_cover(body,level,point(normal),side,snap,contact)
 
 func sync_world(snap:=false):
+	if selected in range(4) and not on_floor(sim.units[selected].pos):
+		change_view(not upper_view)
 	sync_props()
-	fog.discover(sim)
+	fog.discover(sim,upper_view)
 	fallen.clear()
 	var show_all:bool = screen=="benchmark"
-	luggage.position = point(sim.case_cell)
 	if sim.exchange:
 		shown_concealed = sim.concealed
 		shown_groups = sim.groups.duplicate(true)
-		table.visible = sim.mission=="case" and (show_all or sim.targets[0] in sim.explored) and sim.unit_at(sim.targets[0])<0
-		if not sim.taken and table.visible: luggage.position.y += .53
-		for p in cabinets:
-			cabinets[p].visible = show_all or p in sim.explored
-			cabinets[p].position.y = -.72 if prop_hp.get(p,2)==0 else 0.
-		for i in bystanders.size():
-			var c:Dictionary = sim.people[i]
-			var person:Node3D = bystanders[i]
-			person.position = point(c.pos)
-			person.visible = (show_all or c.pos in sim.visible) and sim.unit_at(c.pos)<0
-			if not person.visible: continue
-			kit.set_cover(person,1 if c.hiding else 0,Vector3.ZERO,1.,true)
-			kit.pose(person,"down" if c.hp<=0 else "idle",1. if c.hp<=0 else clock+i)
-	luggage.visible = (not sim.exchange or sim.mission=="case") and sim.carrier==-1 and (show_all or sim.case_cell in sim.explored)
-	controls.visible = sim.crane_cell!=INVALID and (show_all or sim.crane_cell in sim.explored)
-	freight.visible = not sim.container_cells.is_empty() and (show_all or sim.container_cells.any(func(c):return c in sim.explored))
-	if freight.visible:
-		freight.position = point(sim.container_cells[0])+Vector3(1.5,0,.5)
-		kit.lift(freight)
+	sync_fixtures(show_all)
 	for u in sim.units:
 		var body := crew[u.id]
 		shown_hp[u.id] = u.hp
 		if u.hp<=0: fallen[u.id] = true
 		body.position = point(u.pos)
-		body.visible = u.team==0 or u.pos in sim.visible or show_all
+		body.visible = on_floor(u.pos) and (u.team==0 or u.pos in sim.visible or show_all)
 		if body.visible and u.hp>0: cover_stance(u,body,snap)
 	update_roof()
 	refresh_commands()
+
+func sync_fixtures(show_all:bool):
+	luggage.position = point(sim.case_cell)
+	if sim.exchange:
+		table.visible = not upper_view and sim.mission=="case" and (show_all or sim.targets[0] in sim.explored) and sim.unit_at(sim.targets[0])<0
+		if not sim.taken and table.visible: luggage.position.y += .53
+		for p in cabinets:
+			cabinets[p].visible = on_floor(p) and (show_all or p in sim.explored)
+			cabinets[p].position.y = point(p).y+(-.72 if prop_hp.get(p,2)==0 else 0.)
+		for i in bystanders.size():
+			var c:Dictionary = sim.people[i]
+			var person:Node3D = bystanders[i]
+			person.position = point(c.pos)
+			person.visible = on_floor(c.pos) and (show_all or c.pos in sim.visible) and sim.unit_at(c.pos)<0
+			if not person.visible: continue
+			kit.set_cover(person,1 if c.hiding else 0,Vector3.ZERO,1.,true)
+			kit.pose(person,"down" if c.hp<=0 else "idle",1. if c.hp<=0 else clock+i)
+	luggage.visible = on_floor(sim.case_cell) and (not sim.exchange or sim.mission=="case") and sim.carrier==-1 and (show_all or sim.case_cell in sim.explored)
+	controls.visible = not upper_view and sim.crane_cell!=INVALID and (show_all or sim.crane_cell in sim.explored)
+	freight.visible = not upper_view and not sim.container_cells.is_empty() and (show_all or sim.container_cells.any(func(c):return c in sim.explored))
+	if freight.visible:
+		freight.position = point(sim.container_cells[0])+Vector3(1.5,0,.5)
+		kit.lift(freight)
 
 func update_roof():
 	if not port.roofs.is_empty():
 		var open := {}
 		for p in sim.visible:
-			if p in sim.board.rooms: open[sim.board.rooms[p]] = true
+			if upper_view:
+				if p in sim.upper: open[sim.upper[p]] = true
+			elif p in sim.board.rooms and p not in sim.board.claimed:
+				open[sim.board.rooms[p]] = true
 		for id in port.roofs:
 			port.roofs[id].visible = not roof_override and id not in open and sim.board.rooms.get(floor_hover)!=id
+		for id in port.upper_decks:
+			port.upper_decks[id].visible = upper_view and id in open
 		return
 	var want := roof_override
 	if screen in ["mission","pause","victory","defeat","help"] or previous=="pause" and screen=="settings":
@@ -428,6 +460,7 @@ func update_roof():
 		port.set_roof(not want)
 
 func title():
+	upper_view = false
 	Engine.max_fps = 60
 	screen = "title"
 	previous = "title"
@@ -462,6 +495,18 @@ func frame_deployment():
 	angle = atan2(-forward.x,-forward.z) if not forward.is_zero_approx() else PI*.25
 	focus = center+forward.normalized()*minf(3.,forward.length()*.5)
 
+func deployment_rules() -> Dictionary:
+	var next := rules.duplicate()
+	if deployment_setting!="": next.setting = deployment_setting
+	if next.setting=="any":
+		# Start on a street. Keep indoor operations in rotation without
+		# repeatedly deploying inside or going a whole run without one.
+		if last_settings.is_empty() or last_settings[0]=="indoor":
+			next.setting = "outdoor"
+		elif last_settings.size()>=2 and not last_settings.has("indoor"):
+			next.setting = "indoor"
+	return next
+
 func begin(loading := false,legacy := false,design:Dictionary={}):
 	if loading:
 		var f := FileAccess.open(legacy_path if legacy else save_path,FileAccess.READ)
@@ -482,7 +527,9 @@ func begin(loading := false,legacy := false,design:Dictionary={}):
 	else:
 		if not current_path.is_empty() and not fixed_map:
 			if design.is_empty():
-				design = Generator.new().generate(randi(),rules,recent)
+				design = Generator.new().generate(randi(),deployment_rules(),recent)
+				last_settings.push_front(design.setting)
+				last_settings.resize(mini(last_settings.size(),2))
 				recent.push_front(Generator.signature(design))
 				recent.resize(mini(recent.size(),4))
 			elif Exchange.Layout.validate(design)!="":
@@ -574,6 +621,11 @@ func camera_pose():
 	if idle_view(): return
 	camera.environment = battle_env
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	goal.y = Layout.RISE if upper_view else 0.
+	focus.y = goal.y
+	# Follow the climber continuously while the cutaway swaps at halfway.
+	if current.get("type")=="stairs" and current.id<4:
+		focus.y = lerpf(point(current.path[0]).y,point(current.cell).y,smoothstep(0.,duration,elapsed))
 	var dir := Vector3(sin(angle),.94,cos(angle)).normalized()
 	camera.position = focus + dir*65.0
 	camera.look_at(focus)
@@ -609,6 +661,9 @@ func select_unit(id: int,center := false):
 	if id not in range(4) or sim.units[id].hp<=0: return
 	selected = id
 	mode = "move"
+	if not on_floor(sim.units[id].pos):
+		sync_world(true)
+		center = true
 	if center: goal = point(sim.units[id].pos)
 	sound.cue("click")
 	refresh_commands()
@@ -648,8 +703,9 @@ func nearest_action() -> Vector2i:
 func floor_at(mouse:Vector2) -> Vector2i:
 	var ray := camera.project_ray_origin(mouse)
 	var dir := camera.project_ray_normal(mouse)
-	var p := ray-dir*(ray.y/dir.y)
+	var p := ray-dir*((ray.y-(Layout.RISE if upper_view else 0.))/dir.y)
 	var cell := Vector2i(roundi(p.x),roundi(p.z))
+	if upper_view: cell += Layout.UP
 	return cell if sim._inside(cell) else INVALID
 
 func tile_at(mouse:Vector2, ground_cell:Vector2i=INVALID) -> Vector2i:
@@ -709,7 +765,7 @@ func find_cutaways():
 			var eye := camera.global_basis.z
 			for mesh in port.buildings:
 				if mesh.get_aabb().intersects_ray(chest,eye)!=null: obscuring_walls[mesh] = true
-			var here := Vector2i(roundi(body.position.x),roundi(body.position.z))
+			var here := Vector2i(roundi(body.position.x),roundi(body.position.z))+(Layout.UP if upper_view else Vector2i.ZERO)
 			for x in range(here.x-2,here.x+3):
 				for z in range(here.y-2,here.y+3):
 					var c := Vector2i(x,z)
@@ -911,6 +967,11 @@ func handle(key: String):
 	if not key.begins_with("unit"): sound.cue("click")
 	match key:
 		"start": begin()
+		"restart":
+			if sim.exchange and not sim.layout.is_empty(): begin(false,false,sim.layout)
+			else: begin()
+		"deploy_any","deploy_outdoor","deploy_indoor":
+			deployment_setting = key.trim_prefix("deploy_")
 		"exit":
 			save_settings()
 			finish_game()
@@ -1176,6 +1237,25 @@ func begin_event() -> void:
 	var cell: Vector2i = e.cell
 	elapsed = 0
 	duration = .4
+	if e.type=="stairs":
+		var origin:Vector2i = e.path[0]
+		e.seen = id<4 or (on_floor(origin) and origin in sim.visible) or (on_floor(cell) and cell in sim.visible)
+		duration = .54 if e.seen else .01
+		if e.seen:
+			if id<4: goal = point(cell)
+			if e.has("spotted"):
+				shown_concealed = false
+				notify(e.spotted.text)
+			sound.footstep(origin,project(point(origin)),1)
+		return
+	if cell!=INVALID and not on_floor(cell) and e.type not in ["turn","notice","depart","contact"]:
+		# A split squad can be fighting on both floors. Keep off-floor
+		# motion out of the cutaway, but report attacks on teammates.
+		e.off_floor = true
+		if e.type=="hit" and id in range(4):
+			notify("%s hit • %s" % [sim.units[id].name,"Upper floor" if Layout.upstairs(cell) else "Ground floor"])
+		duration = .01
+		return
 	if e.type=="blast" and cell not in sim.visible:
 		blast_impacts(e)
 		duration = .01 if e.impacts.is_empty() else .46
@@ -1287,7 +1367,7 @@ func animate_shot(e:Dictionary,t:float):
 		e.played = true
 		# No line, name, panning or flash from an unseen guard.
 		if body.visible:
-			var cell := Vector2i(roundi(body.position.x),roundi(body.position.z))
+			var cell := Vector2i(roundi(body.position.x),roundi(body.position.z))+(Layout.UP if upper_view else Vector2i.ZERO)
 			e.muzzle = kit.muzzle(body)
 			sound.cue("attack",project(e.muzzle),cell)
 			sound.cue("report",project(e.muzzle),cell)
@@ -1319,12 +1399,13 @@ func begin_contact(e:Dictionary):
 	# The triggering order has finished. Refresh the fog here without
 	# snapping the guards to the ends of their runs.
 	sync_props()
-	fog.discover(sim)
+	fog.discover(sim,upper_view)
 	var frame := AABB()
 	var seen := false
 	e.runners = {}
 	e.travel = 0.
 	for run in e.runs:
+		if not on_floor(run.path[0]): continue
 		crew[run.id].visible = run.path[0] in sim.visible
 		var known := false
 		for tile in run.path:
@@ -1344,7 +1425,7 @@ func begin_contact(e:Dictionary):
 	# margin. Keep focus on the ground plane shared by camera and fog.
 	var aspect:float = hud.size.x/maxf(1.,hud.size.y)
 	var center := camera.basis*frame.get_center()+Vector3.UP*.6
-	e.center = center-camera.basis.z*(center.y/camera.basis.z.y)
+	e.center = center-camera.basis.z*((center.y-focus.y)/camera.basis.z.y)
 	var fit := maxf((frame.size.x+2.5)*1.12/aspect,(frame.size.y+1.8)*1.45)
 	e.near = clampf(maxf(fit,zoom*.62),CLOSE_ZOOM,zoom)
 	e.approach = .54+clampf(focus.distance_to(e.center)/zoom-1.,0.,2.)*.16
@@ -1426,7 +1507,24 @@ func playback(dt: float):
 	var e := current
 	elapsed += dt
 	var t := clampf(elapsed/duration,0,1)
-	if e.id>=0 and (crew[e.id].visible or e.type in ["move","attack"] and duration>.012):
+	if e.type=="stairs" and e.seen:
+		var actor := crew[e.id]
+		var origin:Vector2i = e.path[0]
+		if e.id<4 and t>=.5 and not on_floor(e.cell):
+			change_view(Layout.upstairs(e.cell))
+			sync_props()
+			fog.discover(sim,upper_view)
+			update_roof()
+			for u in sim.units:
+				crew[u.id].visible = on_floor(u.pos) and (u.team==0 or u.pos in sim.visible)
+			sync_fixtures(false)
+		var tile:Vector2i = origin if t<.5 else e.cell
+		actor.visible = e.id<4 or (on_floor(tile) and tile in sim.visible)
+		actor.position = point(origin).lerp(point(e.cell),smoothstep(0.,1.,t))
+		kit.pose(actor,"walk",t*.52,Vector3.ZERO,.7*sin(PI*t))
+	if e.get("off_floor",false):
+		pass
+	elif e.id>=0 and (crew[e.id].visible or e.type in ["move","attack"] and duration>.012):
 		var body := crew[e.id]
 		if "facing" in e:
 			var turn := smoothstep(0.,.27,t)*(1.-smoothstep(.61,1.,t))
@@ -1439,7 +1537,7 @@ func playback(dt: float):
 			"hit","down": kit.pose(body,e.type,t)
 			"grenade": kit.pose(body,e.type,minf(1.,elapsed/.79))
 			"interact","special","crane": kit.pose(body,"interact",t)
-	if e.type=="walk":
+	if e.type=="walk" and not e.get("off_floor",false):
 		var body:Node3D = bystanders[e.person]
 		var step:float = t*(e.path.size()-1)
 		var i := mini(floori(step),e.path.size()-2)
@@ -1449,7 +1547,7 @@ func playback(dt: float):
 		body.position = a.lerp(b,step-i)
 		body.rotation.y = atan2(a.x-b.x,a.z-b.z)
 		kit.pose(body,"walk",step*.16)
-	if e.type=="grenade": animate_grenade(e,minf(1.,elapsed/.79))
+	if e.type=="grenade" and not e.get("off_floor",false): animate_grenade(e,minf(1.,elapsed/.79))
 	if e.has("victims"):
 		var impact_time := .79*.74 if e.type=="grenade" else 0.
 		animate_impacts(e,clampf((elapsed-impact_time)/(duration-impact_time),0.,1.))
@@ -1496,7 +1594,8 @@ func start_benchmark(seconds:float):
 func _process(delta: float):
 	if editor: return
 	var dt := minf(.1,delta)
-	sound.mix_harbor(dt, idle_view())
+	var sheltered:bool = not weather.visible or upper_view or (selected in range(4) and sim.units[selected].pos in sound.interiors)
+	sound.mix_harbor(dt,idle_view(),sheltered)
 	clock += dt
 	toast_time -= dt
 	if screen=="benchmark":

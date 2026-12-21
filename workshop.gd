@@ -86,7 +86,7 @@ func select_at(p:Vector2i) -> bool:
 	type = ""
 	selected = -1
 	for id in a.actors:
-		if position(id)==p:
+		if L.footprint(position(id))==p:
 			selected = id
 			type = "actors"
 			if a.actors[id].crew>=0: group = a.actors[id].crew
@@ -210,9 +210,10 @@ func delete_selection():
 	selected = -1
 
 func _transform(p:Vector2i,rect:Rect2i,at:Vector2i,rotate:bool) -> Vector2i:
-	if not rect.has_point(p): return p
-	var local := p-rect.position
-	return at+(Vector2i(rect.size.y-1-local.y,local.x) if rotate else local)
+	var base := L.footprint(p)
+	if not rect.has_point(base): return p
+	var local := base-rect.position
+	return at+(p-base)+(Vector2i(rect.size.y-1-local.y,local.x) if rotate else local)
 
 func move_building(id:int,dest:Vector2i,rotate:=false):
 	var room:Dictionary = a.objects[id]
@@ -221,7 +222,7 @@ func move_building(id:int,dest:Vector2i,rotate:=false):
 		for i in 2: a.targets[i] = _transform(a.targets[i],rect,dest,rotate)
 		for k in a.actors:
 			var u:Dictionary = a.actors[k]
-			if rect.has_point(u.p) and rotate: u.facing = Vector2i(-u.facing.y,u.facing.x)
+			if rect.has_point(L.footprint(u.p)) and rotate: u.facing = Vector2i(-u.facing.y,u.facing.x)
 			u.p = _transform(u.p,rect,dest,rotate)
 			if k in live: live[k] = _transform(live[k],rect,dest,rotate)
 			for i in u.route.size(): u.route[i] = _transform(u.route[i],rect,dest,rotate)
@@ -242,9 +243,15 @@ func rotate_piece(o:Dictionary):
 	o.span = Vector2i(o.span.y,o.span.x)
 	o.axis = "z" if o.axis=="x" else "x"
 
+# The workshop is a plan view. Keep guards on the selected floor while
+# dragging them or setting a waypoint inside a two-storey building.
+func actor_floor(p:Vector2i) -> Vector2i:
+	return p+L.UP if L.upstairs(position(selected)) and p+L.UP in board.upper else p
+
 func move_to(dest:Vector2i,duplicate:=false):
 	if selected<0: return
 	if type=="actors":
+		dest = actor_floor(dest)
 		if duplicate and selected>=4:
 			var u:Dictionary = a.actors[selected].duplicate(true)
 			u.p = dest
@@ -307,7 +314,7 @@ func place(tool:String,p:Vector2i,end:Vector2i):
 			return
 		selected = add_actor(tool,p,-1 if tool=="Civilian" else group)
 		type = "actors"
-	elif tool=="waypoint" and type=="actors" and selected>=4: a.actors[selected].route.append(p)
+	elif tool=="waypoint" and type=="actors" and selected>=4: a.actors[selected].route.append(actor_floor(p))
 	elif tool=="A": a.targets[0] = p
 	elif tool=="B": a.targets[1] = p
 	elif tool=="exit": a.exit = p
@@ -415,6 +422,8 @@ func _transfer_cast(next):
 		if prior>=0:
 			next.people[i] = old.people[prior].duplicate()
 			next.people[i].waypoint %= next.walks[i].size()
+			if not next._inside(next.people[i].threat):
+				next.people[i].threat = L.footprint(next.people[i].threat)
 		next.people[i].pos = live.get(id,next.people[i].pos)
 	for i in next.crew_ids.size():
 		var key:int = next.crew_ids[i]
@@ -425,6 +434,8 @@ func _transfer_cast(next):
 		if a.crews[key].radio!=source.crews[key].radio or not next.members(i).any(func(u):return u.role=="Lookout" and u.hp>0):
 			g.call = 0
 			g.report = L.NONE
+		for field in ["goal","seen","report"]:
+			if not next._inside(g[field]): g[field] = L.footprint(g[field])
 		next.groups[i] = g
 
 func _live_error(next) -> String:
@@ -437,8 +448,9 @@ func _live_error(next) -> String:
 	for p in next.props:
 		if next.props[p].hp>0: blocked[p] = true
 	for u in next.units:
+		if not next._inside(u.pos): return "Keep the floor beneath "+u.role+" at "+str(L.footprint(u.pos))
 		if u.hp<=0: continue
-		if u.pos in needed or u.pos in blocked or not L.inside(a,u.pos): return "Blocked or occupied live tile "+str(u.pos)
+		if u.pos in needed or u.pos in blocked: return "Blocked or occupied live tile "+str(L.footprint(u.pos))
 		needed[u.pos] = true
 		if u.team==0: start = u.pos
 	for c in next.people:
@@ -451,7 +463,7 @@ func _live_error(next) -> String:
 	if next.crane_cell!=L.NONE: needed[next.crane_cell] = true
 	for route in next.paths:
 		for p in route: needed[p] = true
-	if not L.reachable(a.size,start,blocked,needed): return "Live route blocked near "+str(needed.keys()[0])
+	if not L.reachable(a.size,start,blocked,needed,next.board): return "Live route blocked near "+str(needed.keys()[0])
 	return ""
 
 func preview_battle():
@@ -463,12 +475,14 @@ func preview_battle():
 	next.round_no = old.round_no
 	next.team = old.team
 	next._rng.state = old._rng.state
-	next._last_contact = old._last_contact
+	next._last_contact = old._last_contact if next._inside(old._last_contact) else L.footprint(old._last_contact)
 	next._crane_round = old._crane_round
 	next.last_visible = old.last_visible
 	next.concealed = old.concealed
 	next.observed_hp.clear()
-	next.explored = old.explored.duplicate()
+	next.explored.clear()
+	for p in old.explored:
+		if next._inside(p): next.explored[p] = old.explored[p]
 	_transfer_cast(next)
 	_transfer_props(next)
 	if old.mission==a.mission:

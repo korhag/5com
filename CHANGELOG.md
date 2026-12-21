@@ -2,6 +2,130 @@
 
 Each entry records one project revision. Several revisions can ship together in a single [GitHub release](https://github.com/korhag/5com/releases).
 
+## [0.5.163] - 2026-12-21
+
+- Document environment selection, same-map restarts, stair orders and editing two-storey rooms and patrols.
+
+## [0.5.162] - 2026-12-21
+
+- Ease the camera through stair climbs and synchronize fog, props, civilians and aiming cues with the active floor during the transition.
+
+## [0.5.161] - 2026-12-21
+
+- Fade rain and quayside ambience into the background when the selected soldier is inside.
+
+## [0.5.160] - 2026-12-21
+
+- Check workshop floor controls, upstairs guard routes and live building moves with a saved squad member upstairs.
+
+## [0.5.159] - 2026-12-21
+
+- Avoid revealing the original spawn area when filtering exploration history after a live floor edit.
+
+## [0.5.158] - 2026-12-21
+
+- Exercise title-screen rotation, deployment overrides, restarts, floor selection, fog, picking and checkpoint recovery through the mission controller.
+
+## [0.5.157] - 2026-12-21
+
+- Test generated environment boundaries, stair access, case carrying, occupancy, guard patrols and overwatch across floors.
+
+## [0.5.156] - 2026-12-21
+
+- Keep storms and drifting smoke out of enclosed missions and stop screen rain when viewing upstairs rooms.
+
+## [0.5.155] - 2026-12-21
+
+- Mark door thresholds with two narrow brass strips and keep the surrounding paving intact.
+
+## [0.5.154] - 2026-12-21
+
+- Keep generated van pickups outside buildings and retain a usable two-storey depot even on the emergency layout.
+
+## [0.5.153] - 2026-12-21
+
+- Use newly applied workshop deployment rules even after choosing a title-screen environment override.
+
+## [0.5.152] - 2026-12-21
+
+- Let the F2 workshop add and remove upper floors, position guards upstairs and preserve floor-aware routes and live battle state during edits.
+
+## [0.5.151] - 2026-12-21
+
+- Mark discovered stairs, distinguish city and indoor operations and show the selected floor, upstairs squad members and the Ascend or Descend action.
+
+## [0.5.150] - 2026-12-21
+
+- Generate two-storey buildings with kept-clear stair landings and patrols linking upper rooms to nearby case and relay sites.
+
+## [0.5.149] - 2026-12-21
+
+- Restore movement mesh creation on Godot 4.5 and keep street exit markings off the upper floor.
+
+## [0.5.148] - 2026-12-21
+
+- Render elevated floors and stair cutaways with floor-aware unit selection, movement overlays, camera picking, fog and stair playback.
+
+## [0.5.147] - 2026-12-21
+
+- Let soldiers and patrols use stairs for one action point, with independent occupancy, cover, line of sight, reactions and case carrying on each floor.
+
+## [0.5.146] - 2026-12-21
+
+- Define optional two-storey rooms with separate floor cells, paired stairways, upper cover and wall kits, and validate routes through both landings.
+
+## [0.5.145] - 2026-12-21
+
+- Give outdoor districts accessible buildings and exterior squad starts, keep cranes outdoors and enclose indoor missions with continuous interior flooring.
+
+## [0.5.144] - 2026-12-21
+
+- Start automatic deployments on city streets, offer city or indoor-only play on the title screen and keep the same layout when restarting a generated mission.
+
+## [0.5.143] - 2026-12-21
+
+- Check imported fabric masks, civilian posture and wear coordinates on both detail levels in current and legacy missions.
+
+## [0.5.142] - 2026-12-21
+
+- Blend cloth dye along two axes and keep wear at the same part of the garment as characters move, crouch and fall.
+
+## [0.5.141] - 2026-12-21
+
+- Fit scarves, straps, sleeves and headwear closer to the body and prevent hair and noses showing through fitted caps and masks.
+
+## [0.5.140] - 2026-12-21
+
+- Ground characters with broader boot shadows and a soft cast shadow that stays visible on the performance preset.
+
+## [0.5.139] - 2026-12-21
+
+- Deepen brow and jaw shadows, soften bright eyes and add worn headgear, helmet straps and squad earpieces.
+
+## [0.5.138] - 2026-12-21
+
+- Give civilians natural resting postures and vary the squad's low-ready carry while retaining planted footsteps, aim and cover poses.
+
+## [0.5.137] - 2026-12-21
+
+- Distinguish armed crews, traders and civilians with battered chest rigs, work coats, knit caps, folded hoods and a crossbody satchel.
+
+## [0.5.136] - 2026-12-21
+
+- Outfit the squad with layered webbing, role-specific packs, subdued insignia, folded scarves and a clearer low-ready weapon silhouette.
+
+## [0.5.135] - 2026-12-21
+
+- Sculpt folded field jackets and worn trousers with localized fabric masks, muted fatigues and civilian cuts across both model detail levels.
+
+## [0.5.134] - 2026-12-21
+
+- Replace glowing character rims with directional skylight, lamp-facing diffuse shading and fabric-specific weathering.
+
+## [0.5.133] - 2026-12-21
+
+- Soften sodium pools and rain glints and give painted props a matte finish without bright edge halos.
+
 ## [0.5.132] - 2026-12-21
 
 - Document fresh objectives, guard identification, F2 editing, presets, local history and the difference between layouts and battle saves.

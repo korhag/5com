@@ -61,6 +61,16 @@ func configure(main:Environment):
 
 func tick(t:float,dt:float,menu:bool,sound):
 	# These clocks are independent of orders, playback speed and simulation rolls.
+	if not visible:
+		# Sealed interiors have no storm lighting, smoke or thunder.
+		if flash>0.:
+			flash = 0.
+			sky.ambient_light_energy = NIGHT
+			illuminate()
+		thunder_at = INF
+		light_at = -10.
+		next_storm = maxf(next_storm,t+11.)
+		return
 	gust = .5+.32*sin(t*.56)+.18*sin(t*1.77)
 	drift += dt*(.105+.18*gust)
 	if t>=next_storm:

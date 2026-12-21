@@ -20,6 +20,7 @@ class Actor:
 	var size: float
 	var far := false
 	var civilian := false
+	var satchel := false
 	var pack_depth := 28.6
 	# X is the weight on bent knees, Y the weight against a high obstacle.
 	var stance := Vector2.ZERO
@@ -51,6 +52,7 @@ func attach(root:Node3D,role:String,team:int,shadow:Node3D):
 	var a := Actor.new()
 	a.rig = obj
 	a.civilian = role in ["Porter","Shopper"]
+	a.satchel = role=="Shopper"
 	if dock: a.pack_depth = 13.
 	a.bones = obj.get_node("Skeleton3D")
 	a.body = obj.get_node("Skeleton3D/uniform")
@@ -59,10 +61,18 @@ func attach(root:Node3D,role:String,team:int,shadow:Node3D):
 		cloth.shader = preload("res://actors/linen.gdshader")
 		cloth.set_shader_parameter("lamps",preload("res://harbor/lamps.gd").irradiance())
 		cloth.set_shader_parameter("weave",a.body.mesh.surface_get_material(0).albedo_texture)
+		var grain := FastNoiseLite.new()
+		grain.seed = 3716
+		grain.frequency = .047
+		grain.fractal_octaves = 4
+		var pattern := grain.get_seamless_image(256,256)
+		pattern.generate_mipmaps()
+		cloth.set_shader_parameter("wear",ImageTexture.create_from_image(pattern))
 	a.body.material_override = cloth
 	a.shadow = shadow
 	a.height = HEIGHT[kind]
 	a.turn = TURN[kind] if team==0 else -.13
+	if a.civilian: a.turn = .14 if a.satchel else -.18
 	a.size = SHAPE[kind]
 	# A slightly larger AABB covers the extrema of the stride and down pose.
 	a.body.custom_aabb = AABB(Vector3(-.65,-.08,-.87),Vector3(1.3,1.51,1.74))
@@ -165,13 +175,18 @@ func pose(root:Node3D,anim:String,t:float,peek:=Vector3.ZERO,stride:=1.):
 	var hip_roll := -.025*gait-.09*stagger-.12*force.x
 	var hip := Quaternion.from_euler(Vector3(-1.49*fall,hip_yaw,hip_roll))
 	var guard := 1.-travel
+	# Civilians shelter their shoulders and bring their feet together.
+	# Use the same planted walk, fall and cover solutions for every role.
+	var rest := guard*ready*(1.-back)*(1.-crouch)
+	var civilian_rest := rest if a.civilian else 0.
 	var hips_height := lerpf(86.5+guard*(-3.2-9.*a.turn-5.*focus)-19*use-6*shock+travel*(-3.3-cos(phase*2-2.1)*3.7),13.,fall)
+	hips_height += (5.9+7.*a.turn)*civilian_rest
 	var hip_offset := Vector3(a.turn*11.+3.8*gait+guard*breathe*.63,hips_height-35.*crouch-9.*back,-use*4+5.*crouch+26.*back)+side_step*55.
 	a.bones.set_bone_pose_position(a.indices.hips,(hip_offset+force*11.)*U)
 	a.bones.set_bone_pose_rotation(a.indices.hips,hip)
-	rotation(a,"spine",-.063-guard*(.11+.21*a.turn)-.152*travel-.29*use+.11*shock+.23*side_step.z-.13*release-.22*crouch+.19*back,.46*turn,.12*stagger-.48*side_step.x)
+	rotation(a,"spine",-.063-guard*(.11+.21*a.turn)-.152*travel-.29*use+.11*shock+.23*side_step.z-.13*release-.22*crouch+.19*back+.076*civilian_rest,.46*turn,.12*stagger-.48*side_step.x)
 	rotation(a,"chest",-.023-.011*breathe+.155*jolt+.28*force.z-.22*use,.54*turn+.22*shock,-.082*turn-.25*force.x)
-	rotation(a,"neck",.047+guard*.082+.087*travel-.086*focus-.18*side_step.z+.16*crouch-.08*back,-turn*.24+.24*scan,.25*side_step.x)
+	rotation(a,"neck",.047+guard*.082+.087*travel-.086*focus-.11*civilian_rest-.18*side_step.z+.16*crouch-.08*back,-turn*.24+.24*scan,.25*side_step.x)
 	rotation(a,"head",.016+.023*breathe+.23*shock-.31*use+.068*travel,-turn*.30+breath_turn+.49*scan,-.2*shock+.1*stagger)
 	# Fit the pack flap (cast.py) to the surface after solving the spine.
 	# Slide the planted rig as a whole. The gameplay anchor never moves.
@@ -188,7 +203,10 @@ func pose(root:Node3D,anim:String,t:float,peek:=Vector3.ZERO,stride:=1.):
 	# Hand targets track a shared carry bone, including when the character
 	# looks to the side. The free hand reaches out during interactions.
 	var offset := Vector3(-3.*focus,focus*13.-4*use+1.4*travel*cos(phase*2)+6.*crouch+4.*back+3.*jolt,-5*focus+9*jolt+1.7*gait)
-	var carried := Quaternion.from_euler(Vector3(.0,focus*1.57+.23+.24*turn,-.30*a.size+.52*focus-.24*use-.56*fall+.26*crouch+.55*back))
+	# Keep the low ready individual to each soldier. This fades out
+	# before aiming so the barrel still follows the original shot line.
+	offset.y += (3.-a.turn*6.)*rest
+	var carried := Quaternion.from_euler(Vector3(.0,focus*1.57+.23+.24*turn,-.30*a.size-(.07+a.turn*.31)*rest+.52*focus-.24*use-.56*fall+.26*crouch+.55*back))
 	a.bones.set_bone_pose_position(a.indices.carry,(Vector3(0,-2,-24)+offset)*U)
 	a.bones.set_bone_pose_rotation(a.indices.carry,carried)
 	for side in ["L","R"]:
@@ -196,19 +214,26 @@ func pose(root:Node3D,anim:String,t:float,peek:=Vector3.ZERO,stride:=1.):
 		var shoulder := Quaternion.from_euler(Vector3(-.05*use,.065*gait,s*(.035*breathe+.075*focus)))
 		a.bones.set_bone_pose_rotation(a.indices["shoulder_"+side],shoulder)
 		var hand := Vector3(0,122,-24)+offset+carried*Vector3(s*10,-2,2)
-		if a.civilian: hand = Vector3(s*23,93+travel*12,-13+s*gait*24)
+		if a.civilian:
+			hand = Vector3(s*24,89+travel*16,-9+s*gait*24)
+			if a.satchel and side=="L":
+				hand = hand.lerp(Vector3(-4,131,-17),civilian_rest)
 		if side=="L": hand=hand.lerp(Vector3(-13,104,-42),use)
 		if side=="R":
 			hand = hand.lerp(Vector3(33,169,11),windup).lerp(Vector3(21,158,-48),release)
 		var reach := shoulder.inverse()*(hand-Vector3(s*10,143,0))-Vector3(s*10,-1,0)
 		var arm := limb(a,"arm_"+side,"fore_"+side,reach*U,Vector3(s*.32,-1,.84))
-		a.bones.set_bone_pose_rotation(a.indices["hand_"+side],arm.inverse()*shoulder.inverse()*carried)
+		var wrist := carried
+		if a.civilian and not (a.satchel and side=="L"):
+			wrist = Quaternion.from_euler(Vector3(-1.2,.1*s,-s*.12))
+		a.bones.set_bone_pose_rotation(a.indices["hand_"+side],arm.inverse()*shoulder.inverse()*wrist)
 		if fall>0.:
 			rotation(a,"thigh_"+side,.23+stagger*.7,-.15*s,.17*s)
 			rotation(a,"calf_"+side,-.31-.96*stagger)
 			rotation(a,"foot_"+side,.05+.28*stagger,0,.3*s)
 			continue
 		var ankle := Vector3(s*(17*a.size+use*3+6.*crouch+3.*back),9,s*(15.+a.turn*24.+12.*crouch)+back*11.)
+		ankle = ankle.lerp(Vector3(s*12,9,s*(6.+a.turn*16.)),civilian_rest)
 		if s*side_step.x>0.: ankle+=side_step*68.
 		var lift := 0.
 		if walking:

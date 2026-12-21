@@ -72,8 +72,14 @@ func generate(seed_value:int,settings:=DEFAULTS,recent:=[]) -> Dictionary:
 		reason = L.validate(a)
 		if reason.is_empty(): return a
 		print_verbose("Retry ",attempt," • ",reason)
-	# A fixed unobstructed operation is independent of any tuned rule.
+	# Even the emergency layout retains the advertised setting and stairs.
 	a = template
+	var depot := L.item("room",Vector2i(7,6),"x",Vector2i(10,9))
+	depot.storeys = 2
+	L.add(a,"objects",depot)
+	if a.setting!="indoor":
+		for x in n:
+			for y in range(16,19): a.terrain[Vector2i(x,y)] = "road"
 	spawn = Vector2i(5,18)
 	a.exit = Vector2i(24,0)
 	a.targets = [Vector2i(22,14),Vector2i(27,5)]
@@ -104,22 +110,29 @@ func _ground(n:int,simple:bool):
 			for v in bands:
 				for t in range(v.x+v.y+1,mini(v.x+v.y+1+r.street,n)):
 					for j in n: a.terrain[Vector2i(j,t) if i==0 else Vector2i(t,j)] = "road"
-	if simple: return
+	# A street map always has a usable building, even on the most
+	# open preset. Reserve a generous lot before thinning the others.
+	var guaranteed:Vector2i = Vector2i(pick(cols).x,pick(rows).x)
 	for row in rows:
 		for col in cols:
-			if rng.randi_range(1,100)>r.density+(12 if indoor else 0): continue
-			var room:bool = indoor or a.setting=="mixed" and rng.randf()<.73
-			var span := Vector2i(col.y-rng.randi_range(0,3),row.y-rng.randi_range(0,3))
+			var required:bool = guaranteed==Vector2i(col.x,row.x)
+			if not required and (simple or rng.randi_range(1,100)>r.density+(12 if indoor else 0)): continue
+			var room:bool = indoor or required or rng.randf()<(.75 if a.setting=="mixed" else .42)
+			var span := Vector2i(col.y,row.y)
+			if not required: span -= Vector2i(rng.randi_range(0,3),rng.randi_range(0,3))
 			if not room:
 				span.x = maxi(5,span.x-2)
 				span.y = maxi(5,span.y-2)
 			var p := Vector2i(col.x,row.x)
-			if p.y==1:
+			if p.y==1 and not indoor:
 				p.y += 2
 				span.y -= 2
 			if p.y+span.y>=n: span.y = n-p.y-1
 			if mini(span.x,span.y)<6: continue
-			L.add(a,"objects",L.item("room" if room else "block",p,"x",span))
+			var building := L.item("room" if room else "block",p,"x",span)
+			if room and mini(span.x,span.y)>=7 and (required or rng.randf()<.35):
+				building.storeys = 2
+			L.add(a,"objects",building)
 
 func _near(p:Vector2i,avoid:=0,radius:=16) -> Vector2i:
 	for d in range(radius+1):
@@ -149,7 +162,12 @@ func _entry(desired:Vector2i,rooms:Dictionary) -> Vector2i:
 			var p := desired+Vector2i(x,y)
 			if p.x<2 or p.y<2 or p.x>a.size-5 or p.y>a.size-5: continue
 			var weight := x*x+y*y
-			if a.setting=="indoor" and not rooms.has(p): weight += 145
+			if a.setting=="indoor":
+				if not rooms.has(p): weight += 145
+			else:
+				# Every member deploys under open sky, even in dense districts.
+				if p in rooms: continue
+				if not L.road(a,p+Vector2i.ONE): weight += 18
 			if weight>=score: continue
 			var clear := true
 			for q in L.cells(p,Vector2i(3,3)):
@@ -166,6 +184,7 @@ func _deploy(n:int,simple:bool) -> bool:
 	busy = b.solid.duplicate()
 	busy.merge(b.claimed)
 	busy.merge(b.doors)
+	for p in b.stairs: busy[p] = true
 	var distance := mini(n-13,{"local":18,"medium":mini(42,n/2+3),"long":n-14}[a.pace])
 	var ferry:bool = a.mission=="case" and a.exit_kind=="ferry"
 	var corner := Vector2i(rng.randi_range(5,n-distance-5),1 if ferry else rng.randi_range(4,n-distance-5))
@@ -179,13 +198,23 @@ func _deploy(n:int,simple:bool) -> bool:
 	var end := Vector2i(edge+dir*distance,ty)
 	a.exit = Vector2i(clampi(end.x-2,0,n-4),0 if ferry else clampi(end.y-1,0,n-2))
 	if a.mission=="case":
-		for col in range(0,n):
-			var x:int = clampi(end.x-2+(col if col%2==0 else -col)/2,0,n-4)
-			a.exit.x = x
-			if not L.exits(a).any(func(p):return p in busy): break
-		for p in L.exits(a):
-			if p in busy: return false
-			busy[p] = true
+		# Keep the whole van apron on the street side of the doors. Look
+		# along this block first, then across the nearest parallel streets.
+		var origin:Vector2i = a.exit
+		var found := false
+		for row in (1 if ferry else n*2):
+			var y := origin.y+(row+1)/2*(1 if row%2==0 else -1)
+			if y<0 or y>n-2: continue
+			for col in n*2:
+				var x := origin.x+(col+1)/2*(1 if col%2==0 else -1)
+				if x<0 or x>n-4: continue
+				a.exit = Vector2i(x,y)
+				if L.exits(a).any(func(p):return p in busy or (a.exit_kind=="van" and p in b.rooms)): continue
+				found = true
+				break
+			if found: break
+		if not found: return false
+		for p in L.exits(a): busy[p] = true
 	spawn = _entry(Vector2i(edge,sy),b.rooms)
 	if spawn==L.NONE: return false
 	for i in 4:
@@ -233,11 +262,31 @@ func _deploy(n:int,simple:bool) -> bool:
 		var next := _near(p+pick(L.CARDINAL)*5)
 		if next!=L.NONE: u.route = [next]
 		L.add(a,"actors",u)
+	# An upstairs sentry near a mission target can patrol down to the
+	# street. Keep clearance targets on the main floor for search hints.
+	if not simple and a.mission!="clear":
+		var room_id := -1
+		var best_dist := 21.
+		for id in a.objects:
+			var room:Dictionary = a.objects[id]
+			if room.get("storeys",1)!=2: continue
+			var distance_to_target:float = target.distance_to(room.p+room.span/2)
+			if distance_to_target<best_dist:
+				room_id = id
+				best_dist = distance_to_target
+		if room_id!=-1:
+			var room:Dictionary = a.objects[room_id]
+			for u in a.actors.values():
+				if u.role!="Gunman": continue
+				u.route = [room.p+L.UP+Vector2i(1,room.span.y-2),u.p]
+				u.p = room.p+L.UP+Vector2i(room.span.x-2,1)
+				u.facing = Vector2i(-1,1)
+				break
 	if not simple and a.setting!="indoor":
 		for i in 45:
 			var p := Vector2i(clampi(target.x+rng.randi_range(-14,14),1,n-10),clampi(target.y+rng.randi_range(-12,12),4,n-2))
 			a.crane = p
-			if not (L.bays(a)+[p]).any(func(t):return t in busy or L.road(a,t)): break
+			if not (L.bays(a)+[p]).any(func(t):return t in busy or t in b.rooms or L.road(a,t)): break
 			a.crane = L.NONE
 	return true
 
@@ -252,7 +301,7 @@ func _furnish(n:int,simple:bool):
 			if p in b.rooms or a.setting=="indoor": kind = pick(["crate","crate","drum","fence"])
 			var o := L.item(kind,p,pick(["x","z"]))
 			var spots := L.cells(p,o.span)
-			if spots.any(func(q):return q in busy or L.road(a,q)): continue
+			if spots.any(func(q):return q in busy or L.road(a,q) or b.rooms.get(q)!=b.rooms.get(p)): continue
 			L.add(a,"objects",o)
 			for q in spots: busy[q] = true
 		for anchor in [target,other,spawn+Vector2i(4,4)]:

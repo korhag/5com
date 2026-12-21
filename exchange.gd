@@ -40,6 +40,8 @@ var people := []
 const Layout = preload("res://layout.gd")
 var layout := {}
 var board := {}
+var stairs := {}
+var upper := {}
 var mission := "case"
 var exit_kind := "ferry"
 var targets := [TABLE]
@@ -63,6 +65,8 @@ func install(a:Dictionary,combat_seed:int) -> void:
 func _definition() -> void:
 	structures = {}
 	board = {}
+	stairs = {}
+	upper = {}
 	actor_ids = [0,1,2,3]
 	civilian_ids = []
 	offline = [false,false]
@@ -82,6 +86,8 @@ func _definition() -> void:
 		for w in WALKS: walks.append([Vector2i(w[0],w[1]),Vector2i(w[2],w[3])])
 		return
 	board = Layout.describe(layout)
+	stairs = board.stairs
+	upper = board.upper
 	structures = board.solid.duplicate()
 	extent = layout.size
 	mission = layout.mission
@@ -146,6 +152,9 @@ func reset(seed_value:int=42) -> void:
 	exchange = true
 	super.reset(seed_value)
 	for guard in units.slice(4): guard.grenades = 0
+
+func _inside(cell:Vector2i) -> bool:
+	return super._inside(cell) or cell in upper
 
 func _place_units() -> void:
 	_spawn("Mina","Scout",0,18,8,8)
@@ -346,7 +355,8 @@ func _step_taken(u:Dictionary,previous:Vector2i,events:Array) -> void:
 	if u.team==0:
 		for guard in units.slice(4): _observe(guard,events)
 	else:
-		u.facing = (u.pos-previous).sign()
+		if Layout.upstairs(u.pos)==Layout.upstairs(previous):
+			u.facing = (u.pos-previous).sign()
 		_observe(u,events)
 		for guard in units.slice(4):
 			if hostile(guard,u): _observe(guard,events)
@@ -357,6 +367,9 @@ func _step_taken(u:Dictionary,previous:Vector2i,events:Array) -> void:
 
 func _move_segment(id:int,route:Array,events:Array) -> void:
 	super._move_segment(id,route,events)
+	if Layout.upstairs(route[0])!=Layout.upstairs(route.back()):
+		events.back().type = "stairs"
+		events.back().text = label_for(units[id])+(" • Upstairs" if Layout.upstairs(route.back()) else " • Ground floor")
 	if events.size()<2: return
 	var previous:Dictionary = events[-2]
 	if not previous.has("step"): return
@@ -408,6 +421,7 @@ func _respond(events:Array) -> Array:
 		if u.hp<=0 or patrol(u.id) not in triggered: continue
 		var g:Dictionary = groups[patrol(u.id)]
 		var threat:Vector2i = g.goal if triggered[patrol(u.id)]<0 else g.seen
+		if upper.get(u.pos)!=upper.get(threat): continue
 		var route := _cover_run(u,threat,reserved,crossings)
 		u.pos = route.back()
 		if threat!=u.pos: u.facing = (threat-u.pos).sign()
@@ -483,6 +497,22 @@ func _radio(u:Dictionary,g:Dictionary,events:Array) -> bool:
 # Nearby allies reuse a reverse distance field around buildings.
 func _advance(u:Dictionary,goal:Vector2i,fighting:bool) -> Array:
 	if u.pos==goal: return []
+	# Route each leg on its own floor. Patrols and alerted reinforcements
+	# use the same stairs, costs and overwatch checkpoints as the squad.
+	if upper.get(u.pos)!=upper.get(goal):
+		var best_distance := 100000
+		var next := INVALID
+		for p in stairs:
+			if upper.get(p)!=upper.get(u.pos): continue
+			if not Layout.upstairs(p) and upper.get(stairs[p])!=upper.get(goal): continue
+			var distance := _distance(u.pos,p)+_distance(Layout.footprint(stairs[p]),Layout.footprint(goal))
+			if distance<best_distance and _landing(p)!=INVALID:
+				best_distance = distance
+				next = p
+		if next==INVALID: return []
+		if preview(u.id,"interact",next).ok: return act(u.id,"interact",next)
+		goal = next
+		fighting = false
 	var choice:Vector2i = u.pos
 	var limit := _distance(u.pos,goal)
 	if not fighting and not routes.get(goal,{}).has(u.pos):
@@ -688,7 +718,32 @@ func _attack(id:int,victim_id:int,events:Array,reaction:=false) -> void:
 			if stray in visible: shot.stray = stray
 	_noise(origin,gun_radius(id),events,id)
 
+# A teammate on the landing can make room on the next tile. Never put
+# two actors on one tile or step through a blocked corner on arrival.
+func _landing(cell:Vector2i,known:=false) -> Vector2i:
+	var top:Vector2i = stairs[cell]
+	for d in [Vector2i.ZERO]+Layout.CARDINAL:
+		var q:Vector2i = top+d
+		if not _inside(q) or _solid(q): continue
+		var id := unit_at(q)
+		if id<0 or known and team==0 and id>=4 and q not in visible: return q
+	return INVALID
+
+func using_stairs(cell:Vector2i) -> bool:
+	return cell in stairs and not (mission=="case" and carrier<0 and cell==case_cell and team==0)
+
 func act(id:int,action:String,cell:Vector2i,direct:=false) -> Array:
+	if action=="interact" and using_stairs(cell):
+		if not preview(id,action,cell).ok: return []
+		var landing := _landing(cell)
+		if landing==INVALID: return [_event("notice",id,cell,"Stairs blocked • Try the other landing")]
+		var changes := []
+		units[id].ap -= 1
+		_move(id,[landing],changes)
+		_refresh(_has_terrain_event(changes))
+		if not _check_outcome():
+			for guard in units.slice(4): _observe(guard,changes)
+		return _respond(changes)
 	if mission=="relay" and action=="interact" and cell in targets:
 		if not preview(id,action,cell).ok: return []
 		var index := targets.find(cell)
@@ -807,6 +862,10 @@ func interaction_cell(id:int) -> Vector2i:
 	if objective!=INVALID: return objective
 	for p in supplies:
 		if preview(id,"interact",p).ok: return p
+	if team==0 and _can_act(id):
+		for d in DIRECTIONS:
+			var p:Vector2i = units[id].pos+d
+			if p in stairs and p in visible and preview(id,"interact",p).ok: return p
 	return INVALID
 
 func _base(p:Vector2i) -> Vector2i:
@@ -909,6 +968,15 @@ func _damage_prop(id:int,cell:Vector2i,damage:int,events:Array) -> void:
 		events.append(_event("notice",-1,cell,"Car burning • Explodes after your next turn or on another hit"))
 
 func preview(id:int,action:String,cell:Vector2i) -> Dictionary:
+	if action=="interact" and using_stairs(cell):
+		if not _can_act(id): return _no("Stairs need 1 AP")
+		var pos:Vector2i = units[id].pos
+		if _distance(pos,cell)>1 or not _clear(pos,cell): return _no("Stand beside the stairs")
+		if pos!=cell and (unit_at(cell)>=0 or pos.x!=cell.x and pos.y!=cell.y and
+				(_solid(Vector2i(pos.x,cell.y)) or _solid(Vector2i(cell.x,pos.y)))):
+			return _no("Stair entrance blocked")
+		if _landing(cell,true)==INVALID: return _no("Landing blocked")
+		return _yes("Go downstairs" if Layout.upstairs(cell) else "Go upstairs",1)
 	if action=="interact" and mission=="relay" and cell in targets:
 		if offline[targets.find(cell)]: return _no("Relay already offline")
 		if team!=0 or not _can_act(id): return _no("Disable relay • 1 AP required")

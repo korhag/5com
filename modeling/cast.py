@@ -66,6 +66,10 @@ class Mesh:
         self.indices=[]
         self.normals=[]
         self.uv=[]
+        # UV2 stores wear and disruptive dye strengths. The same two
+        # channels are read by linen.gdshader on both levels of detail.
+        self.fabric=(0.,0.)
+        self.masks=[]
 
     def vert(self,p,c,bone,k=1):
         if callable(bone): bone=bone(p)
@@ -75,8 +79,12 @@ class Mesh:
         self.joints.append((list(J).index(a),list(J).index(b),0,0))
         self.points.append(mul(p,UNIT))
         self.normals.append((0,0,0))
+        # The surface is opaque. Pack rest depth in vertex alpha so the
+        # shader can project dye across the tops and sides of sleeves
+        # without sliding over the mesh when it bends.
         self.uv.append(((p[0]+.6*p[2])/22, (p[1]+.27*p[2])/33))
-        self.colors.append(tuple(s**2.2 for s in shade(c,k*1.10))+(1.,))
+        self.masks.append(self.fabric)
+        self.colors.append(tuple(s**2.2 for s in shade(c,k*1.10))+(clamp(.5+p[2]/80),))
         return len(self.points)-1
 
     def tri(self,a,b,c):
@@ -179,6 +187,7 @@ class Mesh:
         nodes.append({'name':'uniform','skin':0,'mesh':0})
         attrs={'POSITION':accessor(self.points,bounds=True),'NORMAL':accessor([norm(x) for x in self.normals]),
                'COLOR_0':accessor(self.colors),'TEXCOORD_0':accessor(self.uv),
+               'TEXCOORD_1':accessor(self.masks),
                'JOINTS_0':accessor(self.joints,'B'),'WEIGHTS_0':accessor(self.weights)}
         prim={'attributes':attrs,'indices':accessor([(x,) for x in self.indices],'H'),'material':0}
         doc={'asset':{'version':'2.0','generator':'Breakwater wardrobe'},
@@ -199,23 +208,25 @@ class Mesh:
 
 GRAIN=cloth_grain()
 
-LEATHER='493b31'
-INK='252930'
-METAL='837961'
-OFFWHITE='d8c6a2'
+LEATHER='514338'
+INK='282927'
+METAL='867b64'
+CANVAS=(.95,0.)
+HIDE=(.48,0.)
+PLAIN=(0.,0.)
 ROLE = {
- 'scout': ('50645b','464a3e','333c35','c38d68','6c3829',.92),
- 'rifleman': ('48575b','404847','323b3a','ae795d','48423d',1.09),
- 'medic': ('496661','454847','303d3d','8f5d45','261f1c',.96),
- 'engineer': ('60604c','5d5542','433e31','b48262','433429',1.03)
+ 'scout': ('65694e','585a49','454632','b98362','522f25',.92),
+ 'rifleman': ('555c54','4b5049','353d36','ad785a','544f47',1.09),
+ 'medic': ('505c54','505147','3b413a','905f48','261e1a',.96),
+ 'engineer': ('706a50','605946','494534','ad7e61','3d3028',1.03)
 }
 DOCK = {
-    'lookout': ('engineer','70422e','d8a452'),
-    'gunman': ('medic','442f34','b34035'),
-    'buyer': ('medic','343e56','9f81c5'),
-    'broker': ('engineer','4d4260','e6c986'),
-    'porter': ('engineer','ac7931','e4c26e'),
-    'shopper': ('medic','547c74','d4bfa3'),
+    'lookout': ('engineer','714c3a','a97946'),
+    'gunman': ('medic','59413d','994635'),
+    'buyer': ('medic','434751','8d747e'),
+    'broker': ('engineer','4e4944','ac8d59'),
+    'porter': ('engineer','826439','a78248'),
+    'shopper': ('medic','495954','716b5a'),
 }
 
 def sculpt(role,hostile,low,dock=None):
@@ -224,42 +235,67 @@ def sculpt(role,hostile,low,dock=None):
     coat,pants,vest,skin,hair,build=ROLE[role]
     if hostile:
         coat,pants,vest,skin,hair='62403a','474443','352f30','a37654','3d322b'
-    badge='9f4032' if hostile else '558694'
-    trim='bb6043' if hostile else '75b0bc'
+    badge='873f32' if hostile else '567477'
     if dock:
         _,coat,badge=DOCK[dock]
-        trim=badge
-        vest=shade(coat,.8)
-    colorbag=shade(vest,1.31)
-    if role=='medic': colorbag='d0c4a7' if not hostile else '938677'
+        vest='39342f' if dock in ('gunman','lookout') else shade(coat,.74)
+        pants='464947' if dock in ('porter','buyer') else '45413e'
+        if dock=='porter': skin,hair='976649','62554a'
+        if dock=='shopper': skin,hair='af785d','35271f'
+        if dock=='broker': skin,hair='9f7257','75675a'
+    colorbag=shade(vest,1.22)
+    if role=='medic': colorbag='8f8668' if not hostile else '776c5b'
     def torso(p):
         y=p[1]
         return ('hips','spine',(y-97)/10) if y<110 else ('spine','chest',(y-110)/12)
+    civilian=dock in ('porter','shopper')
+    shell=CANVAS if dock else (1.,.95 if role in ('scout','engineer') else .76)
+    trousers=(.89,0. if dock else .49)
+    m.fabric=trousers
     R([(81,25,17,1,0,.63),(88,33,23,1),(96,34,23),(105,32,20)],pants,'hips',16,.82,.025)
-    rows=[(93,36,25,0,.75),(96,37,26,0,.94),(101,33,23,0,.75),(107,33,22,0,.75),
-          (112,35,25,-.2,.96),(124,38,26,-.4,.89),(136,41,26,0,1.01),
-          (142,44,22,0,1.12),(145,39,18,0,1.15),(148,23,16,0,.94)]
-    R([(y,w*build,d,z,0,k) for y,w,d,z,k in rows],coat,torso,18,.89,.035)
-    if not dock:
+    m.fabric=shell
+    rows=[(92,36,25,0,.57),(94,38,26,0,.91),(97,37,25,0,1.02),(100,34,22,0,.64),
+          (105,34,23,0,.69),(107,36,25,0,.91),(110,35,23,-.2,.77),(113,36,25,0,.95),
+          (124,39,26,-.4,.86),(135,41,26,0,.98),(141,45,23,0,1.02),
+          (144,41,20,0,1.05),(147,29,17,0,.86),(149,20,15,0,.65)]
+    R([(y,w*build,d,z,0,k) for y,w,d,z,k in rows],coat,torso,18,.85,.058)
+    m.fabric=CANVAS
+    if dock:
+        waterfront_kit(m,dock,coat,vest,torso,build)
+    else:
         R([(107,34*build,26,-1,0,.72),(110,36*build,28,-1),(118,36*build,28,-1),
            (122,39*build,29,-1,0,.94),(135,41*build,29,-1),(139,36*build,26,-1)],vest,torso,16,.68,.018)
         # Reinforced vest, straps and utility belt, in visibly different materials.
         R([(98,37*build,26,0,0,.67),(99,38*build,27),(104,37*build,27),(105,36*build,25)],LEATHER,torso,16,.68)
         P((0,101,-13.6),(7,4.1,1.8),METAL,'spine')
-        P((0,129,-15),(21*build,17,3),shade(vest,1.18),'chest')
+        P((0,128,-15),(23*build,19,3),shade(vest,1.09),'chest')
+        strap=shade(vest,1.47)
+        for i in range(-2,3):
+            x=i*6.1*build
+            z=-17+abs(i)**2*.67
+            P((x,113,z),(5.9,13,5),shade(vest,1.26+.14*(i%2)),torso)
+            if not low:
+                P((x,116,z-2.7),(5.1,4.6,1.5),shade(coat,.87),torso)
+                P((x,112,z-2.8),(1.6,5.9,1),shade(vest,.79),torso)
         if not low:
-            for yy in (126,130,134):
-                P((0,yy,-16.56),(19,1.1,1),shade(vest,1.39),'chest')
-            for i in range(-2,3):
-                x=i*6.1*build
-                z=-17+abs(i)**2*.67
-                P((x,112,z),(5.9,13,5),shade(vest,1.16+.07*(i%2)),torso)
-                P((x,116,z-2.7),(4.8,3.9,1),shade(coat,.85),torso)
-        for s in [-1,1]:
+            for yy in (124,128,132):
+                P((0,yy,-16.5),(21,1.65,1.25),shade(vest,1.38),'chest')
+            for x in (-6,0,6):
+                P((x,128,-17),(1.9,10,1.3),shade(vest,.88),'chest')
+        for s in (-1,1):
             P((s*17*build,99,-4),(6,10,11),shade(LEATHER,1.16),'hips')
-            A((s*11*build,131,-13),(s*13*build,146,-5),5,3,shade(vest,1.25),'chest')
-            A((s*13*build,146,-5),(s*13*build,145,8),5,3,shade(vest,1.14),'chest')
-            if not low:P((s*11.7*build,137,-10.6),(4.6,3.1,2.5),METAL,'chest')
+            # A single length of webbing passes over each shoulder into
+            # the ruck. Keep the buckles clear of the folding collar.
+            points=[(10,121,-16.1),(13,137,-13),(13,146,-8),(13,147,6),(10,137,14)]
+            for (x,y,z),(xx,yy,zz) in zip(points,points[1:]):
+                A((s*x*build,y,z),(s*xx*build,yy,zz),5.2,3.3,strap,'chest')
+            if not low:
+                P((s*12.6*build,135,-13.9),(6.1,4,2.7),INK,'chest')
+                P((s*12.6*build,135,-15.4),(4.2,2.4,1.3),METAL,'chest')
+        if role in ('rifleman','scout'):
+            radio(m,build)
+        if role=='medic':
+            medical_patch(m,-17.7,130,badge,.68)
         # Pack and split lid. Scout travels light, engineer carries a rolled blanket.
         span={'scout':21,'medic':31,'engineer':29,'rifleman':27}[role]
         height={'scout':24,'medic':34,'engineer':35,'rifleman':28}[role]
@@ -272,14 +308,25 @@ def sculpt(role,hostile,low,dock=None):
                 P((s*span*.33,129,28.2),(3.3,3.9,1.3),METAL,'chest')
                 P((s*span*.33,125,28.5),(1.5,8,.7),shade(LEATHER,.82),'chest')
         if role=='medic':
-            P((0,123,28.15),(12,3,1),badge,'chest')
-            P((0,123,28.18),(3,12,1),badge,'chest')
+            medical_patch(m,28.3,123,'3a5050',1.)
+            for s in (-1,1):
+                P((s*16,120,18),(6.2,19.4,11),shade(colorbag,.75),'chest',.62)
+                if not low: P((s*16,125,18),(7.2,4,12),LEATHER,'chest',.66)
         else:
-            P((0,126,28.4),(10,3.4,.7),badge,'chest')
+            m.fabric=PLAIN
+            P((0,126,28.4),(9,2.6,.7),badge,'chest')
+        m.fabric=CANVAS
         if role=='engineer':
-            A((-18,143,19),(18,143,19),9,9,'8e7850','chest',12,1)
+            A((-18,143,19),(18,143,19),9,9,'7a6847','chest',12,1)
             for x in [-11,11]:
                 A((x-1,143,19),(x+1,143,19),9.4,9.4,INK,'chest',10,1)
+            if not low:
+                # Tool roll in a loop on the side of the pack.
+                A((15,110,18),(16,139,18),5.6,5.3,LEATHER,'chest')
+                A((16,136,18),(16,144,18),4.1,4.6,INK,'chest')
+        if role=='rifleman':
+            P((0,118,27),(16,10,4),shade(vest,1.64),'chest')
+            P((0,121,29),(16,4,2),shade(vest,1.25),'chest')
     # Trouser folds are part of the continuous mesh crossing the knee.
     for s,side in [(-1,'L'),(1,'R')]:
         x=s*9
@@ -289,17 +336,27 @@ def sculpt(role,hostile,low,dock=None):
             if y<17: return (foot,calf,(y-9)/8)
             if y<61: return (calf,thigh,(y-44)/14)
             return (thigh,'hips',(y-84)/12)
+        m.fabric=trousers
         rows=[(12,12,13,0,.78),(19,13,14,0,.82),(22,14.5,15.5,0,.95),
           (25,13.6,15,.2,.83),(29,15.1,16,.45,.96),(34,15,16,.2,.92),(40,13,14,0,.97),
           (45,14,14,-.9,.83),(49,14.3,14.6,-1.1,.93),(52,14,15,-1,.99),(56,15,16,-.8,.89),
           (59,16,16,-.6,.98),(62,15,16.7,-.3,.81),(67,16,18,-.5,1.04),
           (76,17,21,-.3,.98),(84,17.5,22,0,.89),(92,16,19,0,.88)]
         if low:rows=[rows[i] for i in [0,2,5,7,9,11,14,16]]
-        R([(y,w*build,d,z,x,k) for y,w,d,z,k in rows],pants,leg,12,.9,.058)
-        P((x+s*7.7,70,0),(4.2,15.3,13),shade(pants,1.16),thigh,.37,-.08*s)
-        if not low:P((x+s*9.3,76,0),(2.6,4.9,13.9),shade(pants,1.28),thigh)
-        P((x,51,-7.6),(11.9,13.8,5.5),INK,leg,.72)
-        if not low:P((x,51,-9.1),(9.9,10,3.5),shade(vest,1.32),leg,.72)
+        R([(y,w*build,d,z,x,k) for y,w,d,z,k in rows],pants,leg,12,.87,.083)
+        if not civilian:
+            P((x+s*7.7,70,0),(4.2,15.3,13),shade(pants,1.13),thigh,.37,-.08*s)
+            if not low:
+                P((x+s*9.3,75,0),(2.6,4.9,13.9),shade(pants,1.26),thigh)
+                P((x+s*10.2,72,0),(1.3,5,2.1),shade(pants,.75),thigh)
+            m.fabric=CANVAS
+            R([(44,14,15,-1,x,.73),(46,15,15.6,-1,x,.9),(55,15,16.2,-1,x),
+               (57,15,16.6,-1,x,.73)],shade(vest,.85),leg,12,.84,.04)
+            P((x,51,-7.4),(11.8,14.5,5),shade(pants,.68),leg,.68)
+            if not low:
+                P((x,51,-9.1),(10,9.8,3.1),shade(pants,1.08),leg,.72)
+                for y in (49,53): P((x,y,-10.5),(7,.8,.9),shade(pants,.66),leg)
+        m.fabric=HIDE
         R([(1,11,25,-4,x,.70),(4,12,26,-4,x,.95),(7,11.6,24,-4,x,1.05),
            (9,10.9,18,-2,x,.85),(13,11,13,0,x,.86),(17.2,12,14,0,x,1),
            (20,12.8,14.4,0,x,.9)],shade(LEATHER,.79),leg,12,.64,.019)
@@ -315,77 +372,197 @@ def sculpt(role,hostile,low,dock=None):
             y=p[1]
             if y>132:return (upper,'shoulder_'+side,clamp((y-132)/15)*clamp((25-abs(p[0]))/14))
             return (upper,lower,.48*clamp((117-y)/7))
-        T((s*19.5,146,0),elbow,[(-.05,7,7,1.1),(.04,13,14,1.13),(.16,16,16.6,1),
-          (.4,15.6,15.9,.91),(.55,15,14,1),(.73,14,13,.94),(.83,15,14,.82),(1,11.7,12,.92),(1.11,7,7,.83)],
-          coat,sleeve,12,.9,.035)
-        T((s*19.5,146,0),elbow,[(.34,16,17,.94),(.49,16.3,16.8,1)],badge,upper,12)
-        if not low:
-            P((s*27.3,138,0),(1.5,6.7,9),shade(coat,.75),upper,.5)
-            P((s*28.2,138.3,0),(1.1,3.8,6.5),trim,upper)
+        # Low, sloping shoulders flow into wrinkled canvas. Hand-painted
+        # values put shadow under the folded sleeve and pocket flap.
+        m.fabric=shell
+        rows=[(-.035,10,11,.85),(.035,14,16,1.02),(.14,16.8,18,1.03),
+              (.31,17,18,.91),(.47,16,16.3,.89),(.56,16.8,17.1,.99),
+              (.60,15,15,.68),(.66,16,16.3,.94),(.77,14,14,.65),
+              (.83,15,15.5,.9),(.91,14,13,.8),(1,12,13,.74),(1.11,7,7,.68)]
+        if low: rows=[rows[i] for i in (0,2,4,6,9,11,12)]
+        T((s*17.4,145.5,0),elbow,rows,coat,sleeve,14,.86,.064)
+        if not civilian:
+            m.fabric=CANVAS
+            P((s*27.2,134,0),(4,13,12),shade(coat,.78),upper,.42,-.18*s)
+            if not low:
+                P((s*28.6,138,0),(2,4.5,12.1),shade(coat,1.04),upper)
+                P((s*29,132,0),(1,5.6,9),shade(vest,.82),upper)
+            m.fabric=PLAIN
+            P((s*29.4,132,0),(1,3.4,7.8),badge,upper)
+        m.fabric=shell
         B(elbow,(11.8,12.8,12.6),shade(coat,.88),(upper,lower,.5),10,4)
         def forearm(p):
             t=-p[2]/22
             if t<.25: return (upper,lower,.55+t*2.2)
             return (lower,hand,(t-.87)/.18)
-        T(elbow,wrist,[(-.05,11.6,12,.81),(.18,13,14,1),(.31,12,12,.9),(.43,13,12.9,.96),
-           (.54,11.7,12,.88),(.7,11.4,11.5,.93),(.89,9.1,10,1.03),(1,8,9,.78)],
-           coat if role!='engineer' else shade(coat,.84),forearm,10,.92,.044)
-        T(elbow,wrist,[(.82,10.9,11,.88),(.98,9.8,10,1.09)],LEATHER,lower,10)
+        T(elbow,wrist,[(-.05,12.3,13,.65),(.13,14.2,14.9,1),(.26,12,12,.71),
+           (.34,13.8,14.4,.93),(.45,13,13,.78),(.56,13.4,13,.96),(.69,11.2,12,.73),
+           (.8,11.9,12.1,1),(.89,9.1,10,.72),(1,8,9,.77)],
+           coat,forearm,12,.88,.073)
+        m.fabric=HIDE
+        T(elbow,wrist,[(.82,11.9,12,.74),(.91,11.8,11.9,1),(.99,10,10,.81)],
+          shade(coat,.67) if civilian else LEATHER,lower,10)
         B((s*9,121,-25),(9.5,10.2,9.6),LEATHER,hand)
         if not low:
             for i in range(4):
                 B((s*(6.2+i*1.8),121.3,-28.4),(2.3,6.8,3.3),shade(LEATHER,1.27),hand,6,3)
-    if dock not in ('porter','shopper'):
-        # A simple dark silhouette shared by the squad, parented to chest.
-        P((0,123,-25),(43,6.8,6.2),INK,'carry',.29,-.08)
-        P((15,122,-25),(26,5.5,6.4),shade(vest,1.11),'carry',.42,-.08)
-        A((23,121,-25),(42,119.5,-25),3,3,'242729','carry')
-        P((-24,125,-25),(13,8,5),'383a38','carry',.59,-.08)
-        P((-4,119,-25),(6.1,10,4),'292b2c','carry')
+    m.fabric=PLAIN
+    if not civilian:
+        # One silhouette at both distances. Keep the muzzle at the
+        # carry socket used by the live poses and the firing effect.
+        stock=shade(vest,.89) if not dock else LEATHER
+        P((-1,123,-25),(25,7.8,5),'292e2c','carry',.25,-.06)
+        P((16,122,-25),(20,5.9,5.6),stock,'carry',.4,-.06)
+        A((23,121,-25),(42,119.5,-25),2,2,'1f2121','carry')
+        A((37,119.9,-25),(42,119.5,-25),3,3,INK,'carry')
+        A((-29,126,-25),(-12,124,-25),5,4,INK,'carry')
+        P((-26,124,-25),(12,9,4),stock,'carry',.56,-.1)
+        P((-32,124,-25),(2,10,4.8),INK,'carry')
+        A((-8,121,-25),(-11,112,-25),4.6,4.1,INK,'carry')
+        A((1,120,-25),(3,108,-25),6,4.6,'323530','carry',8,.29)
         if not low:
-            A((-18,127,-25),(7,125,-25),1,3,'686961','carry')
-            A((-18,127,-25),(-15,144,-8),3,2.4,'766856','chest')
-    neckwear(m,role,skin,coat,hostile)
-    sculpt_head(m,role,skin,hair,hostile)
+            A((-12,128,-25),(11,126.7,-25),1.2,3.8,'54554d','carry')
+            P((-3,129,-25),(7,3,3.8),INK,'carry')
+            A((-9,131,-25),(4,130.2,-25),4.5,4.5,'393b38','carry',10,1)
+            P((24,124,-25),(2,6,3),INK,'carry')
+            P((0,123,-27.6),(10,2.5,1),'43453f','carry')
+            for x in (14,17,20):
+                P((x,123,-27.6),(1.5,3.9,1.3),INK,'carry')
+    neckwear(m,role,skin,coat,hostile,dock)
+    m.fabric=PLAIN
+    sculpt_head(m,role,skin,hair,hostile,dock)
     return m
 
-def neckwear(m,role,skin,coat,hostile):
-    m.rings([(143,15,15,0),(149,12,13,-2),(158,10.8,11,-3)],shade(skin,.88),'neck')
-    color='8d443b' if hostile else {'scout':'b4803d','engineer':'875f45','rifleman':'424a45','medic':'7b8274'}[role]
-    m.rings([(139,18,15,-5,0,.77),(145,24,22,-3,0,.94),(147,23,22,-3,0,.85),
-        (150,22,21,-3,0,1.06),(153,19,18,-2,0,.92)],color,'neck',14,.93,.055,-.11)
-    if role in ('scout','engineer'):
-        m.rings([(132,3,2,-17,6,.73),(143,11,9,-11,4,1),(149,16,11,-8,2,1.1)],color,'chest',10,.7,.09)
-    if role=='scout':
-        m.bar((7,150,5),(18,135,29),5,2,color,'chest')
-        m.bar((17,136,29),(17,124,31),5,1.4,shade(color,.9),'chest')
+def medical_patch(m,z,y,ink,scale):
+    # Distressed canvas with an inset contrasting cloth cross.
+    m.fabric=(.35,0.)
+    m.patch((0,y,z),(15*scale,15*scale,1.3),'bcae8b','chest')
+    m.fabric=PLAIN
+    for w,h in [(11.5,3.7),(3.7,11.5)]:
+        m.patch((0,y,z+(.74 if z>0 else -.74)),(w*scale,h*scale,.7),ink,'chest')
+    m.fabric=CANVAS
 
-def sculpt_head(m,role,skin,hair,hostile):
+def radio(m,build):
+    x=-14*build
+    m.fabric=HIDE
+    m.patch((x,132,-14),(6.5,12.2,5),INK,'chest')
+    m.patch((x,130,-15),(7.4,8.2,5.1),'515241','chest')
+    m.bar((x,137,-14),(x-2,151,-10),1.35,1.35,INK,'chest')
+    if not m.low:
+        m.patch((x+1,137,-16.4),(2.6,2.5,1.5),METAL,'chest')
+        m.patch((x,130,-17.4),(4.4,3,1.4),'353734','chest')
+    m.fabric=CANVAS
+
+def waterfront_kit(m,dock,coat,vest,torso,build):
+    R,P,A=m.rings,m.patch,m.bar
+    # A longer, loose oilskin hem for dockworkers and a belted raincoat
+    # with a shoulder bag for shoppers. The hem moves with each thigh.
+    if dock in ('porter','shopper','broker','buyer'):
+        bottom={'porter':86,'shopper':74,'broker':79,'buyer':84}[dock]
+        def tails(p):
+            if p[1]>=97: return torso(p)
+            return ('hips','thigh_'+('L' if p[0]<0 else 'R'),clamp((94-p[1])/22)*.76)
+        R([(bottom,43,32,0,0,.66),(bottom+2,44,33,0,0,.9),(90,41,30),(96,40,29),
+           (102,37,26,0,0,.88),(109,37,26,0,0,.87),(114,35,24)],coat,tails,18,.83,.059)
+        for side in (-1,1):
+            P((side*13,98,-10),(10,12,5),shade(coat,.83),tails,.48,side*.17)
+            P((side*13,102,-12),(11,4,3),shade(coat,1.14),tails,.49,side*.17)
+        A((0,93,-15),(0,143,-14),2.8,1.6,shade(coat,.6),torso)
+        if not m.low:
+            for y in range(98,141,8): P((0,y,-15),(1.6,1.6,1.5),INK,torso)
+        if dock=='porter':
+            # Storm yoke, oversized breast pocket and turned collar.
+            R([(129,43,29,-.4,0,.65),(131,44,30),(140,45,25),(145,40,17)],
+              shade(coat,1.06),torso,16,.87,.044)
+            P((-10,123,-13),(11,14,4),shade(coat,.82),'chest')
+            P((-10,129,-14.7),(12,5,2),shade(coat,1.16),'chest')
+        else:
+            R([(103,39,28,0,0,.69),(108,39,28)],vest,torso,16,.69)
+            for side in (-1,1):
+                A((0,121,-13),(side*11,145,-10),7,3,shade(coat,1.21),'chest')
+        if dock=='shopper':
+            # A folded hood and a long strap running across both panels.
+            R([(126,9,5,12,0,.61),(135,26,14,11),(142,33,16,8),
+               (146,29,13,6,0,.76),(149,25,10,5)],shade(coat,.82),'chest',16,.9,.09)
+            m.fabric=HIDE
+            for side in (-1,1):
+                A((-12,145,side*11),(3,121,side*15),4.7,2.2,LEATHER,torso)
+                A((3,121,side*15),(17,96,side*10),4.7,2.2,LEATHER,torso)
+            A((-12,145,11),(-12,145,-11),4.7,2.2,LEATHER,'chest')
+            P((18,91,-3),(10,18,21),'664b35','hips',.47)
+            P((22,94,-3),(4,10,22),'755538','hips')
+            P((24,91,-4),(1.3,4,4),METAL,'hips')
+        return
+    # A weathered, improvised chest rig distinguishes the dock guards
+    # from both the armoured squad and the people in work coats.
+    R([(106,36,28,0,0,.78),(109,38,29),(117,38,29),(119,39,28)],vest,torso,16,.75)
+    for side in (-1,1):
+        x=side*13
+        A((x*.6,113,-14.2),(x,144,-10),5.2,4.7,vest,torso)
+        A((x,144,-10),(x,146,9),5.2,4.8,vest,'chest')
+        A((x,146,9),(-x*.56,116,14),5.2,3.8,vest,torso)
+        P((x*.85,132,-13),(6.4,3.2,3),LEATHER,'chest')
+    for x in (-11,-3.5,3.5,11):
+        z=-16 if abs(x)<8 else -14
+        P((x,114,z),(7,15,6),shade(vest,1.43),torso)
+        if not m.low: P((x,118,z-3),(6.8,6,1.7),shade(vest,1.16),torso)
+    if dock=='lookout': radio(m,build)
+
+def neckwear(m,role,skin,coat,hostile,dock):
+    m.rings([(143,15,15,0),(149,12,13,-2),(158,10.8,11,-3)],shade(skin,.88),'neck')
+    m.fabric=CANVAS
+    if dock:
+        raised=dock in ('gunman','shopper','lookout')
+        collar='4f4940' if raised else shade(coat,.78)
+        m.rings([(141,21,18,-4,0,.63),(145,26,25,-3,0,.92),(147,23,23,-3,0,.8),
+                 (151,24,23,-3),(155 if raised else 152,21,21,-3,0,.84)],
+                collar,'neck',16,.88,.084,.13)
+        return
+    color='6e4136' if hostile else {'scout':'987040','engineer':'645444','rifleman':'464a41','medic':'666657'}[role]
+    m.rings([(139,18,15,-5,0,.61),(142,24,21,-4,0,.86),(144,26,24,-3,0,1.02),
+        (146,23,22,-3,0,.68),(148,25,23,-3,0,1),(150,23,22,-3,0,.85),
+        (152,22,21,-3,0,1.),(153,18,17,-2,0,.73)],color,'neck',16,.91,.085,-.15)
+    if role=='scout':
+        m.rings([(132,4,2,-17,6,.73),(139,10,6,-15,4,1),(142,14,6,-12,4,.72),
+                 (146,19,9,-10,2,1.1)],color,'chest',10,.7,.09,-.22)
+        m.rings([(116,3.5,2,28,6,.72),(120,5,2,28.5,8),(130,4.6,2,28,9,0.87),
+                 (135,6,3,25,8),(138,7,4,20,8,.78),(143,5,3,10,9),
+                 (149,6,3,5,7)],color,'chest',10,.72,.12,-.24)
+
+def sculpt_head(m,role,skin,hair,hostile,dock):
     R,B,A=m.rings,m.ball,m.bar
     h='head'
     jaw=13.4 if role in ('rifleman','engineer') else 11.5
-    R([(153,6,8,-7,.0,.69),(155,jaw,14,-5,0,.89),
-       (158,jaw+1.8,17,-4,0,1),(162,15.8,18,-3.6,0,1.05),
-       (164,15.7,18,-3.4,0,.88),(166,16,18.8,-3.75,0,1.08),
-       (170,16,18,-3,0,1),(173,13,15,-3,0,1),(175,8,8,-2,0,1)],
-          skin,h,18,.92)
+    # Shadow the eye sockets and temples below the brow. A small iris
+    # survives close views without the white pinpoints at normal zoom.
+    R([(153,6,8,-7,0,.62),(154.8,jaw,14,-5.2,0,.83),
+       (157,jaw+1,16.8,-4.3,0,.91),(159,jaw+1.9,17.2,-4,0,.86),
+       (161,16.3,18.1,-3.9,0,1.),(162.2,16.3,17.9,-3.6,0,.92),
+       (163.6,15.5,17.7,-3.2,0,.66),(165.3,16.2,19,-3.7,0,.99),
+       (166,16.3,18.9,-3.6,0,.95),(170,16,18,-3,0,.77),
+       (173,13,15,-3,0,.82),(175,8,8,-2,0,.9)],skin,h,18,.86)
     if not m.low:
-        R([(159,3.1,2.5,-13,0,.89),(160,3.5,4,-13.4,0,1),
-           (161,2.4,4.3,-13.3,0,1.09),(165,1.7,1.8,-12.1,0,1)],skin,h,9)
-        A((-2.1,157.1,-12.4),(2.1,157.1,-12.4),.38,.44,shade(skin,.59),h)
-        for d in [-1,1]:
-            B((d*7.88,161.5,-2),(2,4.6,2.8),shade(skin,.95),h,6,4)
-            B((d*3.35,163.5,-11.64),(3.9,1.3,1.22),shade(skin,.65),h,7,4)
-            B((d*3.3,163.6,-12.07),(2.85,.61,.74),'bba895',h,7,4)
-            B((d*3.1,163.65,-12.38),(.8,.78,.36),INK,h,6,3)
-            A((d*1.37,164.72,-12.94),(d*5.65,165.2,-11.7),.7,.83,hair,h)
+        R([(159,3.1,2.5,-13,0,.69),(160,3.5,4,-13.4,0,.89),
+           (161,2.4,4.3,-13.3,0,1.04),(165,1.7,1.8,-12.1,0,.88)],skin,h,9)
+        A((-2.2,157.1,-12.65),(2.2,157.1,-12.65),.36,.44,shade(skin,.49),h)
+        for d in (-1,1):
+            B((d*7.88,161.5,-2),(2,4.6,2.8),shade(skin,.83),h,6,4)
+            B((d*3.35,163.5,-11.64),(3.7,1.25,1.28),shade(skin,.54),h,7,4)
+            B((d*3.3,163.6,-12.07),(2.5,.54,.68),'877666',h,7,4)
+            B((d*3.1,163.65,-12.38),(1.19,.81,.38),'28211b',h,6,3)
+            A((d*1.45,164.62,-13.1),(d*5.65,165.1,-11.6),.91,1.13,shade(hair,.72),h)
+    m.fabric=(.34,0.)
     # Cropped hairline with lower nape, individual temple locks and specialist details.
-    R([(166,16.8,18.9,-2.7),(169,17.8,20,-2.9),(172,16,18.6,-2.8),
-       (175,12,13,-2.2),(176,7,8,-2.3)],hair,h,16,.99,.026)
+    if dock not in ('porter','lookout','gunman','broker') and role not in ('rifleman','engineer') and not hostile:
+        R([(166,16.8,18.9,-2.7,0,.76),(169,17.8,20,-2.9,0,.89),(172,16.5,19,-2.8),
+           (175,12,13,-2.2),(176,7,8,-2.3)],hair,h,16,.99,.057)
+    else:
+        R([(165,16,18,-3),(169,17,19,-3),(172,13,14,-3)],hair,h,14)
     B((0,164,2.8),(15.5,19,11),hair,h,14)
     for d in (-1,1):
         B((d*7,166.3,-2.1),(3.1,8,12),hair,h,9,5)
     if hostile:
+        m.fabric=CANVAS
         R([(151,11,11,-5),(155,15,17,-5.3),(160,16.9,18.7,-4.5),
            (161.9,16.7,20,-4.6)],'342f30',h,14,.96,.045)
         R([(165,20,23,-3),(169,21,23,-3),(174,17.5,20,-2),(177,11,13,-2),
@@ -393,15 +570,17 @@ def sculpt_head(m,role,skin,hair,hostile):
         R([(165,20.7,24,-3),(167,21.5,24,-3)],'8d463b',h)
         return
     if role in ('rifleman','engineer'):
-        R([(150.7,6.8,8.9,-8,0,.74),(153,12.2,14,-6.6),(156,jaw+1.5,16.7,-4.75),
-           (158,jaw+1.7,17.1,-4.2)],hair,h,16,.87,.038)
-        for d in [-1,1]:
+        grizzled=role=='rifleman' or dock in ('porter','broker')
+        R([(149.9,7.8,9.2,-8,0,.71),(152.9,13,15.8,-6.4),(156,jaw+2,17.6,-5.1),
+           (158,jaw+1.8,17.4,-4.22,0,.82)],hair,h,16,.87,.069)
+        for d in (-1,1):
             A((d*6.5,155,-6.4),(d*7.34,164,-4),3.4,5.4,hair,h)
-            A((d*.34,158.64,-12.98),(d*4.1,156.72,-11.8),1.63,1.6,hair,h)
-            if role=='rifleman' and not m.low:
-                for j in range(3):
-                    A((d*(j+.7),154,-13.55),(d*(j+1),151.5,-12.1),.65,1.1,'8e8880',h)
-                A((d*7.8,161,-6),(d*7.4,156,-8.2),1.6,1.8,'86817b',h)
+            A((d*.34,158.64,-13.2),(d*4.1,156.72,-12.3),1.9,1.8,hair,h)
+            if grizzled and not m.low:
+                for j in range(4):
+                    A((d*(j+.9),155,-14.1+j*.27),(d*(j+1),150.6+j*.49,-12.35+j*.27),
+                      1.15,1.4,shade(hair,1.22+.25*(j%2)),h)
+                A((d*7.8,161,-6),(d*7.4,156,-8.2),1.6,1.8,'797366',h)
     if role=='scout':
         B((-1,170,9),(8,8.3,9),hair,h)
         T=m.tube
@@ -411,12 +590,53 @@ def sculpt_head(m,role,skin,hair,hostile):
         A((-6.4,172,-7),(-7.1,157,-8.6),2,1.3,hair,h)
         if not m.low:
             for j in range(7):
-                A((j-4,173,-9),(j-5,166,-12),1.25,1.26,'79422e',h)
+                A((j-4,173,-9),(j-5,166,-12),1.25,1.26,'653829',h)
+                A((j-3,172,-10),(j*.68-2,176,2),1.54,1.37,shade(hair,.84+.27*(j%2)),h)
+    if not dock:
+        # Low-profile earpiece, cable and boom, visible from overhead.
+        m.fabric=HIDE
+        B((-8.3,162,-2),(5.3,9,8.4),INK,h)
+        B((-10,162,-2),(3.1,7.3,6.8),'504f43',h)
+        if not m.low:
+            A((-9,161,-5),(-5,157,-14),1.04,1.,INK,h)
+            B((-4.5,157,-14),(3.5,1.9,1.8),INK,h,7,3)
+            A((-8,159,1),(-7,151,4),1.4,1.3,INK,h)
+    if dock in ('porter','lookout','gunman'):
+        m.fabric=CANVAS
+        knit={'porter':'4c4840','lookout':'403934','gunman':'353634'}[dock]
+        R([(164.7,18,21,-2.6),(167,20,23,-2.7),(171,19,22,-2.6),
+           (176,15,17,-1),(178,9,10,0)],knit,h,16,.99,.038)
+        R([(164.7,19,22,-2.7,0,.7),(165.2,20.2,23.4,-2.7),(168.6,20.2,23.4,-2.7),
+           (169.7,19,22,-2.7,0,.75)],shade(knit,1.24),h,16,.97,.026,-.08)
+        if dock=='lookout':
+            m.patch((0,166.6,-14),(17,1.7,10),knit,h,.67,-.06)
+        if dock=='gunman':
+            R([(151,17,17,-4),(156,17,21,-5.5),(160,17,22,-5.9),
+               (162,16,21,-5.3,0,.85)],'423b35',h,14,.88,.038)
+        return
+    if dock=='broker':
+        m.fabric=CANVAS
+        R([(165,19,22,-3),(168,20,24,-4),(170,21,26,-4),(173,19,18,-3),
+           (175,12,13,-2)],'393832',h,16,.94,.03,-.08)
+        m.patch((0,166,-13),(16,1.8,10),INK,h,.68)
+        return
+    if dock=='shopper':
+        B((-2,165,8),(11,13,10),hair,h)
+        for d in (-1,1):
+            A((d*7,169,-6),(d*8,154,-5),4.2,6.4,hair,h)
+        return
     if role=='engineer':
-        R([(165.7,21,23,-3),(166.7,20.5,23,-3),(171.6,20,22,-3),(176,16,16,-3),(178,9,10,-3)],
-          '555e61',h,16)
-        R([(166.1,21.2,23.6,-3),(168.2,21.2,23.6,-3)],'be8b3f',h)
-        R([(165.5,21.5,26,-4.4),(166.55,21.5,26,-4.4)],'424950',h)
+        m.fabric=(.81,.32)
+        R([(165.9,21,23,-2,0,.8),(167,22,25,-3),(169,22,24.5,-3),
+           (174,19,21,-2),(177.2,14,14,-2),(178.3,8,9,-2)],'4b5149',h,16,.89,.019)
+        m.fabric=HIDE
+        R([(166.6,22.3,25.3,-3),(168.3,22.3,25.3,-3)],'957343',h)
+        R([(165.7,23,26,-3.8),(166.7,23.2,26.5,-3.8)],'313632',h)
+        m.patch((0,169.3,-15),(6.5,5.7,2.25),'3a3d39',h)
+        for d in (-1,1):
+            A((d*9.2,166,-4),(d*5.8,154,-9),2,2.2,'373530',h)
+            m.patch((d*10.5,169,-2),(2.2,4,12),'323532',h)
+    m.fabric=(.3,0.)
     if role=='medic':
         for i in range(7 if m.low else 18):
             a=2.4*i
@@ -424,8 +644,9 @@ def sculpt_head(m,role,skin,hair,hostile):
             k=1.0-(y-167)**2/155
             B((sin(a)*6.8*k,y,-2+cos(a)*8.8*k),(5.8,5.8,6),shade(hair,1+(i%3)*.07),h,7,4)
     if role=='rifleman':
+        m.fabric=CANVAS
         R([(166.2,18.1,21,-3),(168,20,21.4,-3),(171,24,23,-2,2),(174,19,20,-2,2),
-           (176.6,12,13,-2,1)],'2b3939',h,16,.95,.023,-.19)
+           (176.6,12,13,-2,1)],'323630',h,16,.95,.041,-.19)
         R([(165.4,18.9,21.4,-3),(166.9,18.9,21.3,-3)],'22272b',h,16,.97,0,-.19)
         B((-4,171,-12.3),(2.55,3.22,1.24),METAL,h)
 

@@ -205,7 +205,7 @@ func toast_bounds() -> Rect2:
 func rainfall():
 	var drops := PackedVector2Array()
 	var custom:bool = game.sim.exchange and not game.sim.layout.is_empty() and game.screen!="title"
-	if custom and game.sim.layout.setting=="indoor": return
+	if custom and (game.sim.layout.setting=="indoor" or game.upper_view): return
 	var t:float = game.clock
 	var menu:bool = game.idle_view()
 	var gust:float = game.weather.gust
@@ -236,8 +236,21 @@ func title_screen():
 	text_at("BREAKWATER",x-3,y+111,91,WHITE,true)
 	rect(x,y+141,30,2,GOLD)
 	text_at("FIELD OPERATIONS",x+45,y+149,21,GOLD,true)
-	text_at("New ground and patrols with every deployment.",x,y+193,19)
-	text_at("Recover the case, clear the area or cut the radios.",x,y+219,19)
+	var setting:String = game.deployment_setting if game.deployment_setting!="" else game.rules.setting
+	var automatic:bool = setting=="any"
+	var next:String = game.deployment_rules().setting
+	var description:String = {"outdoor":"City streets with buildings to enter","mixed":"City streets with more interiors",
+		"indoor":"Indoor only • Rooms and corridors","any":"City streets or indoor operations"}[next]
+	text_at(("Next  /  " if automatic else "")+description,x,y+178,17,WHITE)
+	for i in 3:
+		var value:String = ["any","outdoor","indoor"][i]
+		var key := "deploy_"+value
+		var enabled:bool = setting==value or value=="outdoor" and setting=="mixed"
+		var left:float = x+100*i
+		zone(key,left,y+193,94,35)
+		panel(left,y+193,94,35,TEAL if enabled else (Color("36464b") if active==key else DEEP),5)
+		var label:String = ["ROTATION","CITY","INDOOR"][i]
+		text_at(label,left+47,y+216,17,NAVY if enabled else WHITE,true,1)
 	var rows := [["start","DEPLOY SQUAD"],["settings","SETTINGS"],["exit","EXIT"]]
 	if game.legacy_available: rows.insert(1,["legacy","LOAD THE LAST FERRY"])
 	if game.can_load: rows.insert(1,["load","LOAD CHECKPOINT"])
@@ -282,7 +295,7 @@ func modal():
 			rows = [["resume","RESUME"],["help","FIELD GUIDE"]]
 			if game.ready_for_orders(): rows.append(["checkpoint","SAVE CHECKPOINT"])
 			if game.can_load: rows.append(["load","LOAD CHECKPOINT"])
-			rows.append_array([["settings","SETTINGS"],["start","RESTART MISSION"],["title","MAIN MENU"]])
+			rows.append_array([["settings","SETTINGS"],["restart","RESTART MISSION"],["title","MAIN MENU"]])
 		"settings":
 			header = "Settings"
 			subtitle = "BREAKWATER    /    OPTIONS"
@@ -367,7 +380,9 @@ func field_guide():
 		notes[7] = ["F  /  Right click","Shoot up to %d tiles to end your turn. Right-click cancels aim." % game.sim.weapon_range]
 		notes[9] = ["G  /  Grenade","Throw %d tiles for 2–4 damage. Cars and drums can explode." % game.sim.throw_range]
 		notes[10] = ["Space","Kits, relays and cranes cost 1 AP. Case pickup and departure are free." if game.sim.mission=="case" else "Use an adjacent relay, wall kit or crane for 1 AP."]
-		notes[13] = ["Q  E  /  C","Rotate or find the objective. Burning cars explode after a turn."]
+		notes[13] = ["Q  E  /  V  /  C","Rotate, open roofs, or find the objective."]
+		if not game.sim.stairs.is_empty():
+			notes[6] = ["Stairs","Stand on or beside the steps. Space changes floors for 1 AP."]
 	for i in notes.size():
 		var sy := y+106+i*31
 		rule(x+40,sy-24,766)
@@ -406,7 +421,21 @@ func sound_ring(cell:Vector2i,radius:float,tint:Color,dotted:=false):
 
 func district_hud():
 	var sim = game.sim
+	for stair in sim.stairs:
+		if not game.on_floor(stair) or stair not in sim.explored: continue
+		var at:Vector2 = game.project(game.point(stair)+Vector3.UP*(.17 if game.upper_view else .39))
+		if not Rect2(Vector2.ZERO,size).has_point(at): continue
+		var direction := 1 if game.upper_view else -1
+		var color := GOLD if stair in sim.visible else SOFT
+		var scale := clampf(h/game.zoom*.21,8.,15.)
+		draw_circle(at,scale,DEEP)
+		for i in [0.,.43]:
+			var tip := at+Vector2(0,direction*(.46-i)*scale)
+			var end := tip-Vector2(0,direction*.4*scale)
+			draw_line(end-Vector2(scale*.51,0),tip,color,2.,true)
+			draw_line(tip,end+Vector2(scale*.51,0),color,2.,true)
 	for wave in game.waves:
+		if not game.on_floor(wave.cell): continue
 		var t:float = wave.age/1.2
 		sound_ring(wave.cell,wave.radius*(1.-(1.-t)**2),Color(GOLD,.58*(1.-t)))
 	var info:Dictionary = game.prediction
@@ -416,6 +445,7 @@ func district_hud():
 	for blast in info.get("blasts",[]):
 		if not blast.primary: sound_ring(blast.center,20.,Color(RED,.32),true)
 	for p in sim.burning:
+		if game.upper_view: continue
 		if p not in sim.visible and sim.props[p].other not in sim.visible: continue
 		var at:Vector2 = game.project(game.point(p)+Vector3.UP*1.08)
 		for j in 8:
@@ -430,7 +460,7 @@ func district_hud():
 		var due:bool = sim.burning[p].due==sim.round_no
 		text_at("BLAST  •  THIS TURN" if due else "BLAST  •  NEXT TURN",at.x,at.y-35,14,WARNING,true,1)
 	for p in sim.supplies:
-		if p not in sim.explored: continue
+		if not game.on_floor(p) or p not in sim.explored: continue
 		var at:Vector2 = game.project(game.point(p)+Vector3.UP*1.88)
 		panel(at.x-34,at.y-13,68,22,NAVY)
 		text_at("+ 4 HP" if sim.supplies[p] else "EMPTY",at.x,at.y+3,15,TEAL if sim.supplies[p] else SOFT,true,1)
@@ -535,6 +565,10 @@ func mission():
 	rect(26,24,4,76,GOLD)
 	icon(symbol,62,63,GOLD,1.2)
 	text_at(operation(),95,52,16,GOLD,true)
+	if sim.exchange and not sim.layout.is_empty():
+		var floor_label := "UPPER" if game.upper_view else ("INDOOR" if sim.layout.setting=="indoor" else "CITY")
+		if TITLE.get_string_size(operation(),HORIZONTAL_ALIGNMENT_LEFT,-1,16).x<174:
+			text_at(floor_label,331,52,15,TEAL,true,2)
 	var boarding:Dictionary = sim.boarding() if sim.exchange and sim.carrier>=0 else {}
 	var objective:String = sim.task() if sim.exchange else ("Recover the case" if sim.carrier==-1 else "Extract by ferry")
 	if sim.exchange and sim.search_hint()!=game.INVALID: objective = "Search marked area"
@@ -604,6 +638,9 @@ func mission():
 		for j in u.max_hp:
 			var bw:float = 60.0/u.max_hp
 			rect(x+84+j*bw,by+67,bw-1.2,6,col if hp>j else Color("415463"))
+		if game.Layout.upstairs(u.pos):
+			rect(x+46,by+61,29,22,NAVY)
+			text_at("2F",x+60,by+78,16,GOLD,true,1)
 		if sim.carrier==i:
 			rect(x+2,by+61,25,22,NAVY)
 			icon("case",x+14,by+71,GOLD,.78)
@@ -615,7 +652,10 @@ func mission():
 	var label_use := "Interact"
 	var icon_use := "radio" if sim.exchange and sim.mission=="relay" else "Medic" if sim.exchange and sim.mission=="clear" else "interact"
 	if not interaction.is_empty():
-		if sim.exchange and nearby in sim.supplies:
+		if sim.exchange and sim.using_stairs(nearby):
+			label_use = "Descend" if game.upper_view else "Ascend"
+			icon_use = "move"
+		elif sim.exchange and nearby in sim.supplies:
 			label_use = "Wall kit"
 			icon_use = "Medic"
 		elif sim.exchange and sim.mission=="relay" and nearby in sim.targets:
@@ -695,6 +735,8 @@ func hint(u:Dictionary,interaction:Dictionary):
 		tips.grenade = "G    %d tiles    •    2–4 per target    •    Noise 16    •    Ends turn" % game.sim.throw_range if u.grenades>0 else "Grenade spent for this mission."
 		tips.attack += "    •    Range %d    •    Noise %d" % [game.sim.weapon_range,game.sim.gun_radius(u.id)]
 		tips.interact = "Space    Case and departure free    •    Kit or crane 1 AP" if game.sim.mission=="case" else "Space    Disable a relay or use a kit or crane for 1 AP" if game.sim.mission=="relay" else "Space    Use an adjacent kit or crane for 1 AP"
+		if not interaction.is_empty() and game.sim.using_stairs(game.nearest_action()):
+			tips.interact = "Space    "+interaction.text+"    •    1 AP"
 	var line:String = tips.get(active,"")
 	if active.begins_with("unit"):
 		var a:Dictionary = game.sim.units[int(active[-1])]
@@ -791,7 +833,7 @@ func forecast_labels():
 			occupied.append(Rect2(at-Vector2(16,16),Vector2(32,32)))
 	for id in targets:
 		var u:Dictionary = game.sim.units[id]
-		if u.hp<=0 or u.pos not in game.sim.visible: continue
+		if u.hp<=0 or not game.on_floor(u.pos) or u.pos not in game.sim.visible: continue
 		var result:Dictionary = targets[id]
 		var corner:bool = result.get("target_lean",Vector2i.ZERO)!=Vector2i.ZERO or result.get("lean",Vector2i.ZERO)!=Vector2i.ZERO
 		var valid:bool = result.chance>0
@@ -928,7 +970,7 @@ func marker(cell:Vector2i,kind:String,c:Color,key:="waypoint"):
 			var top:Vector2 = game.project(game.point(exit)+Vector3.UP*1.4)
 			p.y = minf(p.y,top.y-60)
 	var pinned := Vector2(clampf(p.x,34,w-34),clampf(p.y,125 if game.sim.exchange else 103,h-151))
-	if kind=="crane" and p!=pinned: return
+	if kind=="crane" and (p!=pinned or game.upper_view): return
 	if p!=pinned:
 		var d := (p-pinned).normalized()
 		draw_line(pinned,pinned+d*29,c,4,true)
@@ -940,6 +982,9 @@ func marker(cell:Vector2i,kind:String,c:Color,key:="waypoint"):
 	poly(p,[[0,-24],[24,0],[0,24],[-24,0]],NAVY,1,true)
 	poly(p,[[0,-22],[22,0],[0,22],[-22,0],[0,-22]],c,1,false,2)
 	icon(kind,p.x,p.y,c,.84)
+	if not game.on_floor(cell):
+		panel(p.x-32,p.y+23,64,18,NAVY,3)
+		text_at("GROUND" if game.upper_view else "UPPER",p.x,p.y+37,13,GOLD,true,1)
 
 func impact():
 	var e:Dictionary = game.current
@@ -1058,6 +1103,8 @@ func tile_hint():
 	if not info.ok and game.mode=="move" and game.chosen!="attack": return
 	if not info.ok and not targets.is_empty(): return
 	var line:String = info.text
+	if game.sim.exchange and game.hover in game.sim.stairs and game.chosen=="move":
+		line = "Stairs "+("down" if game.upper_view else "up")+"    •    "+line
 	if info.ok and game.chosen=="grenade":
 		line = "Grenade    %d–%d DMG" % [info.damage,info.maximum] if game.sim.exchange else "Grenade    %d DMG    −1 cover" % info.damage
 	elif info.chance>0:

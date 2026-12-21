@@ -69,7 +69,7 @@ static func install(parent:Node3D, bulbs:Batch, shadows:Batch, metal:Material):
 	for y in 96:
 		for x in 96:
 			var d := Vector2(x-47.5,y-47.5).length()/48.0
-			var glow := .64*exp(-d*d*100.)+.2*exp(-d*d*11.)+.06*(1.-smoothstep(.3,1.,d))
+			var glow := .53*exp(-d*d*100.)+.13*exp(-d*d*11.)+.032*(1.-smoothstep(.3,1.,d))
 			halo.set_pixel(x,y,Color(1.,.57,.24,glow))
 	haze.albedo_texture = ImageTexture.create_from_image(halo)
 	var card := QuadMesh.new()

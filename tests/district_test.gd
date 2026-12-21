@@ -108,7 +108,39 @@ func run():
 	print("District controller checks: ",counts,", failures: ",failures)
 	quit(int(failures>0))
 
+# Validate the imported arrays that the fabric shader actually receives.
+# A missing UV2 or a reset alpha channel otherwise silently changes the
+# clothes when zooming out or switching between campaigns.
+func check_wardrobe():
+	var seen := {}
+	for node in game.crew+game.bystanders:
+		var actor = node.get_meta(&"character")
+		var civilian:bool = node in game.bystanders
+		check(actor.civilian==civilian,"civilian posture matches the roster")
+		for mesh in actor.meshes:
+			if seen.has(mesh): continue
+			seen[mesh] = true
+			var data:Array = mesh.surface_get_arrays(0)
+			var name:String = mesh.resource_name
+			var present := data[Mesh.ARRAY_TEX_UV2]!=null and data[Mesh.ARRAY_COLOR]!=null
+			check(present,name+" has garment masks and rest depth")
+			if not present: continue
+			var masks:PackedVector2Array = data[Mesh.ARRAY_TEX_UV2]
+			var colors:PackedColorArray = data[Mesh.ARRAY_COLOR]
+			var positions:PackedVector3Array = data[Mesh.ARRAY_VERTEX]
+			var maximum := Vector2.ZERO
+			var error := 0.
+			for i in positions.size():
+				maximum = maximum.max(masks[i])
+				# Vertex alpha is quantized to 8 bits on import.
+				error = maxf(error,absf((colors[i].a-.5)*80.-positions[i].z*143.))
+			check(error<.33,name+" wear anchored to rest pose within one alpha step")
+			check(maximum.x>.5 and masks.has(Vector2.ZERO),name+" weathering excludes bare skin")
+			if civilian: check(maximum.y==0.,name+" civilian fabric has no camouflage")
+			if node in game.crew.slice(0,4): check(maximum.y>.5,name+" squad fatigues have field dye")
+
 func check_opening(label:String):
+	check_wardrobe()
 	game.move_view(.1)
 	game.hud.queue_redraw()
 	await process_frame

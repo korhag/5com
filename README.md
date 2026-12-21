@@ -2,6 +2,10 @@
 
 A single-player tactics game for Windows and Linux. **Deploy Squad** and **Play Again** generate a new district, objective and pace. The camera starts behind Mina, Arda, Nora and Cem, facing the objective. Each soldier has two action points per round.
 
+**Rotation** starts each session outside and mixes city districts with indoor operations. After one or two city deployments, the next operation is indoors. Choose **City** or **Indoor** on the title screen to keep that setting for new missions this session. A saved workshop rule can also set a preferred environment. **Restart Mission** keeps the current layout and resets the battle.
+
+On city streets, look for double brass strips at open doorways. Two-storey buildings have a pair of stairs marked with gold chevrons. Stand on or beside the steps and press **Space** to ascend or descend for **1 AP**. Guards can use both stairways. Upstairs rooms contain cover and a medical kit. Floors block sight, gunfire and grenade blasts between levels. A **2F** portrait badge marks each teammate upstairs. Select a portrait or press **1–4** to follow that soldier to their floor.
+
 | Operation | How to win |
 | --- | --- |
 | Recover the case | Pick up the case and gather every survivor at the marked ferry, van, lift or loading door. Press **Space** for a free group departure. |
@@ -14,8 +18,8 @@ Clearance and sabotage finish in place. Explosions and reactions resolve before 
 
 Press **F2** on the title screen to design a map or between squad orders to edit the paused battle. The workshop shows the full board. **Resume** or **F2** applies the edits and continues the same turn. **Close** leaves the running battle untouched. A new line of sight prompts a warning before the guards react.
 
-- **Map** lets you paint roads, floors, water, paving and parking. Drag across two corners to draw a rectangle. Draw an accessible room or a solid warehouse block. Use Door, Wall and Window on the edge of a room. Select an object to move, copy, rotate or remove it. **R** rotates and **Delete** removes. Select a building and use Resize to set its far corner.
-- **Crews** adds a group or individual guards and civilians. Click a guard to select its crew. Choose another active crew and assign the selected guard to transfer it. Choose the lookout, ally or rival status and an outgoing radio partner. Select Waypoint and click in patrol order. Reset route clears the patrol. The four squad members always stay on the roster.
+- **Map** lets you paint roads, floors, water, paving and parking. Drag across two corners to draw a rectangle. Draw an accessible room or a solid warehouse block. Use Door, Wall and Window on the edge of a room. Select an object to move, copy, rotate or remove it. **R** rotates and **Delete** removes. Select a building and use Resize to set its far corner. Select a room at least 7 × 7 tiles and click **Floors** to switch between one and two storeys. Keep the gold stair tiles clear.
+- **Crews** adds a group or individual guards and civilians. Click a guard to select its crew. Choose another active crew and assign the selected guard to transfer it. Choose the lookout, ally or rival status and an outgoing radio partner. Select Waypoint and click in patrol order. Select a guard in a two-storey room and choose **Move upstairs** or **Move downstairs**. Waypoints inside that building follow the selected guard’s floor. Place a point outside to send the patrol back down. Reset route clears the patrol. The four squad members always stay on the roster.
 - **Mission** sets the objective and locations. A marks the case, search area or first relay. B marks the second relay. E marks a 4 × 2 departure zone. Place a ferry on the north shore. A crane includes both cargo bays.
 - **Rules** adjusts future maps. Use left and right clicks to cycle values. Enter a seed, compare previews, or choose a new random seed. Save up to three presets. **Apply to new missions** persists the settings. Mission weights apply when the mission is set to Any.
 - **Library** creates blank 48 × 48, 96 × 96 or 192 × 192 boards and opens saved layouts and drafts. **Deploy** starts a fresh battle on the design. While comparing previews, **Return to live edits** brings back the paused session.

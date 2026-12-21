@@ -63,12 +63,13 @@ void fragment() {
 	pigment *= mix(1.,brush,abrasion) * mix(.63,1.,damp);
 	pigment *= vec3(1.,.975,.957) + vec3(-.024,.005,.028)*(1.-damp);
 	ALBEDO = pigment;
-	// A cool grazed edge separates dark vehicles from the road.
-	float edge = 1.-max(dot(NORMAL,VIEW),.0);
-	EMISSION = texture(lamps,street).r*vec3(1.,.52,.18)*(.025+pigment*.57);
-	EMISSION += vec3(.024,.054,.088)*edge*edge*(.48+damp)+vec3(.008,.014,.022)*damp;
-	ROUGHNESS = clamp(.88-gloss+.09*grain,.35,.99);
-	SPECULAR = .13+gloss;
+	// Only upper surfaces catch the overhead light. Retain the local
+	// grain and avoid a bright outline on every vertical face.
+	float sky = clamp((INV_VIEW_MATRIX * vec4(NORMAL,0.)).y,0.,1.);
+	EMISSION = texture(lamps,street).r*vec3(1.,.62,.36)*pigment*(.25+.32*sky);
+	EMISSION += vec3(.012,.019,.026)*damp*(.33+.67*sky);
+	ROUGHNESS = clamp(.90-.52*gloss+.06*grain,.68,.99);
+	SPECULAR = .06+.3*gloss;
 }
 """
 	else:

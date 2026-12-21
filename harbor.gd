@@ -43,6 +43,8 @@ var district := false
 
 var board_width := 32
 var roofs := {}
+var upper_decks := {}
+const L = preload("res://layout.gd")
 
 func build(large:=false,sim=null) -> void:
 	district = large
@@ -92,7 +94,7 @@ func build(large:=false,sim=null) -> void:
 		_storm_barriers(shadows)
 		_aftermath(shadows)
 	preload("res://harbor/lamps.gd").install(self,_lights,shadows,_mat)
-	_water()
+	if not district or sim.layout.is_empty() or sim.layout.setting!="indoor": _water()
 	if not shadows.points.is_empty(): shadows.finish(self, "Contact shadows and rainwater", _shade_mat).cast_shadow = 0
 	_light_material.vertex_color_use_as_albedo = true
 	_light_material.vertex_color_is_srgb = true
@@ -208,7 +210,7 @@ func _finish_for(area: int) -> ShaderMaterial:
 
 func lightning(strength:float) -> void:
 	for material in [_paving,_asphalt,_limestone,_marine,_sea]:
-		material.set_shader_parameter("lightning",strength)
+		if material: material.set_shader_parameter("lightning",strength)
 
 func set_roof(show_roof: bool) -> void:
 	if _roof:
@@ -1229,6 +1231,51 @@ func _aftermath(shadow: Batch) -> void:
 	m.finish(self,"Last departures",_marine)
 	rubble.finish(self,"Broken masonry",_mat).cast_shadow = 0
 
+# The outside shell is part of the roof cutaway. A separate deck with
+# low window sills keeps anyone fighting upstairs visible from all angles.
+func _loft(o:Dictionary,id:int,shell:Batch,trim:Batch):
+	var deck := Batch.new()
+	var half := (Vector2(o.span)-Vector2.ONE)*.5
+	var center := Vector2(o.p)+half
+	deck.place(center.x,L.RISE,center.y)
+	deck.block(0,-.093,0,o.span.x,.14,o.span.y,GRANITE)
+	for x in o.span.x:
+		for z in o.span.y:
+			deck.tile(x-half.x,z-half.y,.984,.984,-.019,_tone(STONE if x%3 else GRANITE,.048))
+	for side in 4:
+		var width:float = o.span.y if side%2 else o.span.x
+		var edge:float = -(half.x if side%2 else half.y)
+		deck.place(center.x,L.RISE,center.y,side*PI*.5)
+		shell.place(center.x,L.RISE,center.y,side*PI*.5)
+		shell.block(0,.77,edge,width,1.78,.23,GRANITE)
+		shell.block(0,.02,edge,width,.16,.32,IRON)
+		shell.block(0,1.48,edge,width,.11,.28,TEAL)
+		deck.block(0,.24,edge,width,.56,.3,GRANITE)
+		deck.block(0,.54,edge,width,.07,.4,TEAL)
+		for j in range(1,int(width)-1,2):
+			var x := j-(width-1.)*.5
+			shell.block(x,.87,edge-.13,1.2,.72,.075,GLASS)
+			shell.block(x,.87,edge-.18,.046,.78,.052,PAINT)
+			shell.block(x,.49,edge-.14,1.37,.075,.21,BONE)
+			deck.block(x-.73,.44,edge,.11,.92,.25,IRON)
+	for local in [Vector2i.ONE,o.span-Vector2i(2,2)]:
+		var p:Vector2i = o.p+local
+		var angle := PI if local==Vector2i.ONE else 0.
+		trim.place(p.x,0,p.y,angle)
+		deck.place(p.x,L.RISE,p.y,angle)
+		deck.tile(0,0,.9,.92,.002,NAVY)
+		for j in 6:
+			var z := -.37+j*.148
+			trim.block(0,.19-j*.032,z,.81,.38-j*.064,.148,GRANITE)
+			trim.tile(0,z+.055,.81,.038,.384-j*.064,OCHRE)
+			deck.tile(0,z,.73,.05,.009,PAINT)
+		for sign_x in [-1,1]:
+			trim.block(sign_x*.42,.23,0,.055,.48,.92,IRON)
+			deck.tile(sign_x*.42,0,.06,.96,.01,OCHRE)
+	trim.place()
+	upper_decks[id] = deck.finish(self,"Upper floor",_limestone)
+	upper_decks[id].hide()
+
 func _generated(sim,shadows:Batch):
 	var a:Dictionary = sim.layout
 	var b:Dictionary = sim.board
@@ -1273,9 +1320,16 @@ func _generated(sim,shadows:Batch):
 						trim.tile(c.x,c.y,1.16 if d.y else .056,1.16 if d.x else .056,-.015,PAINT)
 			else:
 				var inside:bool = indoor or p in b.covered
-				if indoor and not p in b.rooms: inside = false
 				paving.tile(x,z,.994,.994,-.029,_tone(STONE if inside else COBBLE,.068))
-				if inside and p in b.doors: trim.tile(x,z,.88,.88,-.019,TEAL)
+				if indoor and p not in b.rooms and (x%4==0 or z%4==0):
+					trim.tile(x,z,.93 if z%4==0 else .027,.027 if z%4==0 else .93,-.023,IRON)
+				if p in b.rooms and p in b.doors:
+					var room:Dictionary = a.objects[b.rooms[p]]
+					if L.edge(room,p)=="door":
+						var along_x := L.wall_axis(room,p)=="x"
+						for offset in [-.14,.14]:
+							trim.tile(x if along_x else x+offset,z+offset if along_x else z,
+								.99 if along_x else .055,.055 if along_x else .99,-.015,OCHRE)
 				if not inside and not indoor and _rng.randf()<.013:
 					shadows.place(x,0,z)
 					shadows.drum(0,-.007,0,1.08,.37,.001,Color(.06,.11,.15,.22),11,.5)
@@ -1285,7 +1339,9 @@ func _generated(sim,shadows:Batch):
 		if o.kind!="room": continue
 		var center := Vector2(o.p)+(Vector2(o.span)-Vector2.ONE)*.5
 		var roof := Batch.new()
-		roof.place(center.x,0,center.y)
+		var tall:bool = o.get("storeys",1)==2
+		if tall: _loft(o,id,roof,trim)
+		roof.place(center.x,L.RISE if tall else 0.,center.y)
 		roof.block(0,1.66,0,o.span.x,.13,o.span.y,NAVY)
 		for i in o.span.x: roof.block(i-o.span.x*.5+.5,1.74,0,.032,.05,o.span.y,TEAL)
 		roofs[id] = roof.finish(self,"Warehouse roof",_terracotta)

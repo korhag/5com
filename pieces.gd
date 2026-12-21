@@ -64,15 +64,16 @@ float shade(vec2 p,vec2 extent) {
 }
 float sole(vec3 foot) {
 	float lift=smoothstep(.0,.18,foot.y);
-	return shade(actor_xz-foot.xz,vec2(.106,.165)+lift*.06)*(.46-.42*lift);
+	return shade(actor_xz-foot.xz,vec2(.129,.187)+lift*.068)*(.57-.54*lift);
 }
 void fragment() {
-	float penumbra=.145*shade(light_xz-vec2(.32,.0),vec2(.54,.21));
-	float body=.15*shade(actor_xz,vec2(.35,.32));
+	// Keep a soft cast shadow even on presets with the sun atlas off.
+	float penumbra=.26*shade(light_xz-vec2(.30,.0),vec2(.57,.245));
+	float body=.24*shade(actor_xz,vec2(.385,.35));
 	float grounded=body+penumbra+max(sole(left_sole),sole(right_sole));
 	float lying=.42*shade(actor_xz,vec2(.304,.84));
-	ALBEDO=vec3(.054,.059,.071);
-	ALPHA=mix(grounded,lying,prone);
+	ALBEDO=vec3(.024,.032,.042);
+	ALPHA=mix(min(grounded,.85),lying,prone);
 }
 """
 	var mat := ShaderMaterial.new()

@@ -121,6 +121,7 @@ func run():
 	await process_frame
 	var ed = game.editor
 	ed.session.folder = work.folder
+	await floor_tools(ed)
 	ed.switch_map(Gen.new().generate(201,Gen.DEFAULTS.merged({"size":48,"setting":"mixed"},true)))
 	ed.zoom_at(ed.viewport.get_center(),1.45)
 	await process_frame
@@ -174,3 +175,35 @@ func run():
 
 func game_sim():
 	return preload("res://exchange.gd").new()
+
+func floor_tools(ed):
+	var plan := L.blank(48,606)
+	var p := Vector2i(10,12)
+	var room := L.add(plan,"objects",L.item("room",p,"x",Vector2i(10,10)))
+	var group := L.add(plan,"crews",{"label":"Depot","radio":-1,"rivals":[]})
+	var guard := L.add(plan,"actors",L.actor("Gunman",p+Vector2i(3,3),group))
+	ed.switch_map(plan)
+	var work = ed.session
+	work.select_at(p)
+	ed.action("storeys")
+	await process_frame
+	check(work.a.objects[room].storeys==2 and work.board.stairs.size()==4,"workshop adds a usable second floor")
+	work.select_at(p+Vector2i(3,3))
+	ed.action("guard_floor")
+	work.place("waypoint",p+Vector2i(3,4),p+Vector2i(3,4))
+	check(work.a.actors[guard].p==p+L.UP+Vector2i(3,3) and L.upstairs(work.a.actors[guard].route[0]),"upper guard and patrol")
+	work.select_at(p)
+	ed.action("storeys")
+	check(work.a.objects[room].storeys==2 and ed.warning!="","keep occupied storey")
+	work.place("select",p,p+Vector2i.RIGHT)
+	var moved := p+Vector2i(4,3)
+	check(work.a.actors[guard].p==moved+L.UP and work.select_at(moved) and work.selected==guard,"select upstairs guard after building move")
+	var battle = work.preview_battle()
+	check(battle!=null,"deploy two-floor design "+work.error)
+	if not battle: return
+	battle.units[0].pos = moved+Vector2i.DOWN+L.UP
+	battle._refresh(true)
+	work.reset(work.a,battle)
+	work.place("select",p+Vector2i.RIGHT,p+Vector2i(10,0))
+	var preview = work.preview_battle()
+	check(preview!=null and preview.units[0].pos==moved+Vector2i(9,1)+L.UP and preview.restore(preview.dump()),"live upstairs occupants and saved fog move safely "+work.error)

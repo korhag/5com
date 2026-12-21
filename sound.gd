@@ -97,10 +97,10 @@ func loop_track(track:AudioStreamWAV) -> AudioStreamPlayer:
 	add_child(player)
 	return player
 
-func mix_harbor(dt:float,menu:bool):
+func mix_harbor(dt:float,menu:bool,sheltered:=false):
 	if not ambience or muted: return
-	mix_loop(ambience,"ambient",-20 if menu else -15,dt)
-	mix_loop(rain,"ambient",-16 if menu else -12,dt)
+	mix_loop(ambience,"ambient",-20 if menu else -34 if sheltered else -15,dt)
+	mix_loop(rain,"ambient",-16 if menu else -32 if sheltered else -12,dt)
 	mix_loop(music,"music",-12 if menu else -20,dt)
 
 func mix_loop(player:AudioStreamPlayer,group:String,base:float,dt:float):

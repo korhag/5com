@@ -4,6 +4,17 @@ extends RefCounted
 const NONE := Vector2i(-1,-1)
 const CARDINAL := [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
 const SIZES := [48,96,192]
+# Two disjoint bands let existing Vector2i paths, prop keys and saves
+# distinguish floors. Leave more than one sight radius between bands.
+const UP := Vector2i(256,0)
+const RISE := 1.82
+
+static func upstairs(p:Vector2i) -> bool:
+	return p.x>=UP.x
+
+static func footprint(p:Vector2i) -> Vector2i:
+	return p-UP if upstairs(p) else p
+
 const MISSIONS := ["case","clear","relay"]
 const EXITS := ["ferry","van","lift","loading door"]
 const OBJECTS := ["room","block","wall","window","fence","crate","drum","car","stall","aid","lamp"]
@@ -66,11 +77,35 @@ static func edge(o:Dictionary,p:Vector2i) -> String:
 static func wall_axis(o:Dictionary,p:Vector2i) -> String:
 	return "z" if p.x in [o.p.x,o.p.x+o.span.x-1] else "x"
 
+static func upper_floor(o:Dictionary,id:int,b:Dictionary):
+	if mini(o.span.x,o.span.y)<7:
+		fail(b,o.p,"Two floors need a room at least 7 × 7")
+		return
+	# Landings are walkable on both floors. Keep both approaches clear.
+	for local in [Vector2i.ONE,o.span-Vector2i(2,2)]:
+		var foot:Vector2i = o.p+local
+		if foot in b.reserved: fail(b,foot,"Keep stairs clear of objectives and cargo")
+		b.reserved[foot] = true
+		b.stairs[foot] = foot+UP
+		b.stairs[foot+UP] = foot
+	var origin:Vector2i = o.p+UP
+	for p in cells(origin,o.span):
+		b.upper[p] = id
+		b.covered[p] = true
+		if edge(o,p-UP)!="": b.solid[p] = true
+	# Leave the outer aisle and the diagonal between landings open.
+	var mid:Vector2i = o.span/2
+	for local in [Vector2i(mid.x,1),Vector2i(2,mid.y),Vector2i(o.span.x-3,mid.y)]:
+		var p:Vector2i = origin+local
+		var kind := "aid" if local.y==1 else "crate"
+		b.props[p] = {"kind":kind,"axis":"x","key":Vector2i(id,-1-local.y*256-local.x)}
+		b.claimed[p] = id
+
 static func describe(a:Dictionary) -> Dictionary:
 	# A single rasterization is reused for collisions, rendering, the
 	# simulation and editing. Keep links from wall cells back to their room.
 	var b := {"solid":{},"props":{},"rooms":{},"doors":{},"claimed":{},"owners":{},
-		"lamps":[],"reserved":{},"covered":{},"error":"","at":NONE}
+		"lamps":[],"reserved":{},"covered":{},"upper":{},"stairs":{},"error":"","at":NONE}
 	for p in a.terrain:
 		if a.terrain[p]=="water": b.solid[p] = true
 		if a.terrain[p]=="floor": b.covered[p] = true
@@ -100,10 +135,13 @@ static func describe(a:Dictionary) -> Dictionary:
 	for p in a.targets.slice(0,2 if a.mission=="relay" else 1):
 		if not inside(a,p) or p in b.reserved or p in b.solid or p in b.claimed: fail(b,p,"Move the objective to open ground")
 		b.reserved[p] = true
+	for id in a.objects:
+		var o:Dictionary = a.objects[id]
+		if o.get("storeys",1)==2: upper_floor(o,id,b)
 	for id in a.actors:
 		var u:Dictionary = a.actors[id]
 		for p in [u.p]+u.route:
-			if not inside(a,p) or p in b.solid or p in b.claimed: fail(b,p,"Actor or waypoint inside a wall")
+			if not (inside(a,p) or p in b.upper) or p in b.solid or p in b.claimed: fail(b,p,"Actor or waypoint inside a wall")
 			b.reserved[p] = true
 	for id in a.objects:
 		var o:Dictionary = a.objects[id]
@@ -175,6 +213,8 @@ static func schema(a) -> bool:
 		if not o.get("p") is Vector2i or not o.get("span") is Vector2i: return false
 		if not inside(a,o.p) or not inside(a,o.p+o.span-Vector2i.ONE) or o.span.x<1 or o.span.y<1: return false
 		if o.kind=="room" and mini(o.span.x,o.span.y)<5: return false
+		if not o.get("storeys",1) is int or o.get("storeys",1) not in [1,2]: return false
+		if o.get("storeys",1)==2 and o.kind!="room": return false
 		if o.kind not in ["block","room"] and o.span!=item(o.kind,o.p,o.axis).span: return false
 		for p in o.edges:
 			if not p is Vector2i or o.edges[p] not in ["wall","window","door"]: return false
@@ -183,14 +223,14 @@ static func schema(a) -> bool:
 	for i in a.actors:
 		var u:Dictionary = a.actors[i]
 		if u.get("role") not in ROLES or not u.get("p") is Vector2i or not u.get("route") is Array: return false
-		if not inside(a,u.p): return false
+		if not inside(a,u.p) and (u.role not in ["Lookout","Gunman"] or not inside(a,u.p-UP)): return false
 		if not u.get("crew") is int or not u.get("facing") is Vector2i or u.facing==Vector2i.ZERO: return false
 		if u.facing!=u.facing.sign() or i>=4 and u.role in ROLES.slice(0,4): return false
 		if u.role in ["Lookout","Gunman"]:
 			if u.crew not in a.crews: return false
 		elif u.crew!=-1: return false
 		for p in u.route:
-			if not p is Vector2i or not inside(a,p): return false
+			if not p is Vector2i or not (inside(a,p) or u.role in ["Lookout","Gunman"] and inside(a,p-UP)): return false
 	for i in a.crews:
 		var g:Dictionary = a.crews[i]
 		if not g.get("rivals") is Array or not g.get("radio") is int or not g.get("label") is String: return false
@@ -201,8 +241,10 @@ static func schema(a) -> bool:
 
 # A diagonal in the game requires both intervening cardinal squares to
 # be open. Replacing it by two cardinal steps preserves connectivity.
-static func reachable(n:int,start:Vector2i,blocked:Dictionary,needed:Dictionary) -> bool:
+static func reachable(n:int,start:Vector2i,blocked:Dictionary,needed:Dictionary,board:Dictionary={}) -> bool:
 	if start in blocked: return false
+	var links:Dictionary = board.get("stairs",{})
+	var upper:Dictionary = board.get("upper",{})
 	var queue := [start]
 	var seen := {start:true}
 	var cursor := 0
@@ -211,9 +253,13 @@ static func reachable(n:int,start:Vector2i,blocked:Dictionary,needed:Dictionary)
 		cursor += 1
 		needed.erase(p)
 		if needed.is_empty(): return true
+		if p in links and links[p] not in seen and links[p] not in blocked:
+			seen[links[p]] = true
+			queue.append(links[p])
 		for d in CARDINAL:
 			var q:Vector2i = p+d
-			if q.x<0 or q.y<0 or q.x>=n or q.y>=n or q in blocked or q in seen: continue
+			if q in blocked or q in seen: continue
+			if (q.x<0 or q.y<0 or q.x>=n or q.y>=n) and q not in upper: continue
 			seen[q] = true
 			queue.append(q)
 	return false
@@ -245,7 +291,8 @@ static func validate(a) -> String:
 	if count.is_empty() and a.mission=="clear": return "A clearance mission needs a hostile crew"
 	for p in exits(a)+a.targets.slice(0,2 if a.mission=="relay" else 1): needed[p] = true
 	if a.crane!=NONE: needed[a.crane] = true
-	if not reachable(a.size,a.actors[0].p,blocked,needed): return "No route to "+str(needed.keys()[0])
+	for p in b.stairs: needed[p] = true
+	if not reachable(a.size,a.actors[0].p,blocked,needed,b): return "No route to "+str(needed.keys()[0])
 	return ""
 
 const STREETS := [[6,18,36,52,71,87],[10,28,40,55,66,79,94]]
