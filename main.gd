@@ -10,17 +10,29 @@ const Ground = preload("res://ground.gd")
 const Benchmark = preload("res://benchmark.gd")
 const Weather = preload("res://weather.gd")
 const Mist = preload("res://fog.gd")
-const ReleaseCheck = preload("res://release_check.gd")
 var version: String = ProjectSettings.get_setting("application/config/version")
-var update_tag := ""
-var save_path := "user://ferry.dat"
+const Exchange = preload("res://exchange.gd")
+var legacy_path := "user://ferry.dat"
+var save_path := "user://exchange.dat"
+var current_path := ""
+const Generator = preload("res://generator.gd")
+var rules := Generator.DEFAULTS.duplicate()
+var recent := []
+var fixed_map := false
+var editor
+const Editor = preload("res://editor.gd")
+
+var legacy_available := false
+var bystanders := []
+var cabinets := {}
+var table:Node3D
 var settings_path := "user://settings.cfg"
 const INVALID = Vector2i(-1,-1)
 const CLOSE_ZOOM = 5.5
 const INITIAL_HEADING = [-.36,.17,.71,-.72]
-const SPECIAL = {"Scout":"Sprint", "Rifleman":"Reserve", "Medic":"Heal", "Engineer":"Dismantle"}
+const SPECIAL = {"Scout":"Sprint", "Rifleman":"Overwatch", "Medic":"Heal", "Engineer":"Dismantle"}
 
-var sim = Sim.new()
+var sim = Exchange.new()
 var kit = Pieces.new()
 var port = Harbor.new()
 var hud = HUD.new()
@@ -35,6 +47,8 @@ var camera := Camera3D.new()
 var sun := DirectionalLight3D.new()
 var crew: Array[Node3D] = []
 var shown_hp := {}
+var shown_concealed := true
+var shown_groups := []
 var fallen := {}
 var props := {}
 var prop_hp := {}
@@ -65,10 +79,13 @@ var confirm_cell := INVALID
 var floor_hover := INVALID
 var reachable := {}
 var route := []
+var direct_route := false
 var log_lines := []
 var messages := []
+var waves := []
 var queue := []
 var current := {}
+var contact_view := {}
 var duration := 0.0
 var elapsed := 0.0
 var ai_delay := 0.0
@@ -92,10 +109,11 @@ var qa := ""
 var qa_frame := 0
 var auto_quit := false
 var save_version := 1
-const PROP_HEIGHTS = {"wall":1.62, "window":1.62, "crate":.72, "car":.89, "fence":.82, "stall":1.30}
+const PROP_HEIGHTS = {"wall":1.62, "window":1.62, "crate":.72, "car":.89, "fence":.82, "stall":1.30,"drum":.79}
 
 func _ready():
 	DisplayServer.window_set_min_size(Vector2i(960,540))
+	rules = Editor.Session.new().read_rules()
 	var cfg := ConfigFile.new()
 	cfg.load(settings_path)
 	fullscreen = cfg.get_value("view","fullscreen",get_window().mode in [Window.MODE_FULLSCREEN,Window.MODE_EXCLUSIVE_FULLSCREEN])
@@ -115,8 +133,8 @@ func _ready():
 		get_window().close_requested.connect(save_settings)
 	can_load = FileAccess.file_exists(save_path)
 	init_view()
-	add_child(port)
-	port.build()
+	if sim.exchange: current_path = save_path
+	_setup_mission()
 	add_child(ground)
 	add_child(sound)
 	sound.set_mute(muted)
@@ -129,15 +147,6 @@ func _ready():
 	layer.add_child(hud)
 	hud.game = self
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for u in sim.units:
-		var actor: Node3D = kit.soldier(u.role,u.team)
-		crew.append(actor)
-		add_child(actor)
-	luggage = piece("case",Vector2i(9,9))
-	controls = piece("crane",sim.crane_cell)
-	freight = piece("container",Vector2i(21,9))
-	gantry = piece("gantry",Vector2i(24,9))
-	gantry.position += Vector3(.5,0,.5)
 	get_viewport().size_changed.connect(apply_settings.bind(false))
 	apply_settings(false)
 	title()
@@ -149,20 +158,64 @@ func _ready():
 			start_benchmark(float(arg.get_slice("=",1)) if "=" in arg else 600.0)
 		if arg=="--mission":
 			begin()
-	if screen=="title" and qa=="" and DisplayServer.get_name()!="headless" and get_tree().current_scene==self:
-		var releases := ReleaseCheck.new()
-		add_child(releases)
-		releases.update_available.connect(func(tag:String): update_tag = tag)
-		releases.check(version)
+	if "--fallback" in OS.get_cmdline_user_args():
+		notify("Local update unavailable. Running the last working build (v%s)." % version)
 	print("Breakwater v",version," | ", RenderingServer.get_video_adapter_name()," | ",DisplayServer.window_get_size(), " | preset ",performance)
+
+func _setup_mission():
+	add_child(port)
+	port.build(sim.exchange,sim)
+	sound.hall = Rect2i(43,40,11,10) if sim.exchange else Rect2i(6,7,7,6)
+	sound.interiors = {}
+	if sim.exchange and not sim.layout.is_empty():
+		sound.hall = Rect2i(0,0,sim.extent,sim.extent) if sim.layout.setting=="indoor" else Rect2i()
+		sound.interiors = sim.board.covered
+	for u in sim.units:
+		var role:String = u.role
+		if sim.exchange and sim.layout.is_empty() and u.id in [7,8,9]: role = "Broker" if u.id==7 else "Buyer"
+		var actor:Node3D = kit.soldier(role,u.team)
+		crew.append(actor)
+		add_child(actor)
+	luggage = piece("case",sim.case_cell)
+	controls = piece("crane",sim.crane_cell)
+	freight = piece("container",sim.container_cells[0] if not sim.container_cells.is_empty() else INVALID)
+	gantry = piece("gantry",Vector2i(sim.bay_a+3,sim.bay_z))
+	gantry.visible = sim.crane_cell!=INVALID
+	gantry.position += Vector3(.5,0,.5)
+	if sim.exchange:
+		table = piece("table",sim.targets[0])
+		for p in sim.aid: cabinets[p] = piece("aid",p,"z")
+		for i in sim.people.size():
+			var person:Node3D = kit.soldier("Porter" if i%2 else "Shopper",1)
+			add_child(person)
+			bystanders.append(person)
+
+func _switch_mission(battle,path:String):
+	clear_cutaways()
+	for node in crew+bystanders+props.values()+cabinets.values()+[table,port,luggage,controls,freight,gantry]:
+		if is_instance_valid(node):
+			node.hide()
+			node.queue_free()
+	crew.clear()
+	bystanders.clear()
+	cabinets.clear()
+	table = null
+	props.clear()
+	prop_hp.clear()
+	shown_hp.clear()
+	sim = battle
+	save_path = path
+	port = Harbor.new()
+	_setup_mission()
+	port.set_quality(performance)
+	can_load = FileAccess.file_exists(path)
 
 func init_view():
 	var env := battle_env
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("48545c")
+	env.background_color = Color("142537")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("9abddb")
-	env.ambient_light_energy = .56
+	env.ambient_light_color = Color("658cd2")
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	add_child(weather)
 	weather.configure(env)
@@ -173,8 +226,8 @@ func init_view():
 	add_child(camera)
 	camera.current = true
 	add_child(sun)
-	sun.light_color = Color("ffd7ae")
-	sun.look_at(Vector3(.59,-1,.59))
+	weather.key = sun
+	weather.illuminate()
 	sun.directional_shadow_max_distance = 98.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	camera_pose()
@@ -186,7 +239,7 @@ func apply_settings(save := true):
 	vp.msaa_3d = Viewport.MSAA_2X if performance==2 else Viewport.MSAA_DISABLED
 	port.set_quality(performance)
 	sun.shadow_enabled = performance>0
-	sun.light_energy = .64/PI if performance>0 else .64
+	weather.illuminate()
 	RenderingServer.directional_shadow_atlas_set_size([1024,1024,2048][performance],true)
 	sound.set_mute(muted)
 	if save: save_settings()
@@ -258,33 +311,112 @@ func sync_props():
 		if health<0:
 			if c in props: props[c].hide()
 			continue
-		if prop_hp.get(c,-1)!=health:
-			if c in props: props[c].queue_free()
-			props[c] = piece(p.kind,c,p.axis,health,p.max_hp)
-			prop_hp[c] = health
-		props[c].show()
+		show_prop(c,health)
 
-func sync_world():
+func show_prop(c:Vector2i,health:int):
+	if prop_hp.get(c,-1)!=health:
+		var p:Dictionary = sim.props[c]
+		if c in props: props[c].queue_free()
+		props[c] = piece(p.kind,c,p.axis,health,p.max_hp)
+		prop_hp[c] = health
+	props[c].show()
+
+func cover_stance(u:Dictionary,body:Node3D,snap:bool):
+	if sim.exchange and u.team==1:
+		if sim.groups[sim.patrol(u.id)].level!=sim.ALERT:
+			kit.set_cover(body,0,point(u.facing),1.,snap)
+			return
+	var nearest := INF
+	var threat := Vector2.ZERO
+	for other in sim.units:
+		if not sim.hostile(u,other) or other.hp<=0 or other.pos not in sim.visible: continue
+		var distance:float = u.pos.distance_squared_to(other.pos)
+		if distance<nearest:
+			threat = Vector2(other.pos-u.pos).normalized()
+			nearest = distance
+	var normal := Vector2i.ZERO
+	var level := 0
+	var best := 0.
+	for i in 4:
+		var dir:Vector2i = sim.DIRECTIONS[i]
+		var cell:Vector2i = u.pos+dir
+		if cell not in sim.visible and screen!="benchmark": continue
+		var shield:int = sim._protection(cell)
+		var score := shield+Vector2(dir).dot(threat)*.45
+		if shield>0 and score>best:
+			normal = dir
+			level = shield
+			best = score
+	var tangent := Vector2i(normal.y,-normal.x)
+	var side := 1. if Vector2(tangent).dot(threat)>=0. else -1.
+	if level==2:
+		var edge:Vector2i = u.pos+normal+tangent*int(side)
+		if edge in sim.visible and sim._protection(edge)==2: side *= -1.
+	var contact := Vector3.ZERO
+	if level==2:
+		var cell:Vector2i = u.pos+normal
+		if cell in sim.structures:
+			kit.set_cover(body,level,point(normal),side,snap,point(normal)*.5)
+			return
+		var face := freight
+		if cell in sim.props:
+			var obstacle:Dictionary = sim.props[cell]
+			face = props[obstacle.other if obstacle.get("trailing",false) else cell]
+		var mesh := face.get_child(0) as MeshInstance3D
+		var bounds := mesh.global_transform*mesh.get_aabb()
+		var n := point(normal)
+		# Use the near face, including the short edge of a double-length car.
+		var gap := (bounds.get_center()-body.position).dot(n)-bounds.size.dot(n.abs())*.5
+		contact = n*clampf(gap,.38,.9)
+	if level==0 and sim.exchange and u.team==1: normal = u.facing
+	kit.set_cover(body,level,point(normal),side,snap,contact)
+
+func sync_world(snap:=false):
 	sync_props()
 	fog.discover(sim)
 	fallen.clear()
 	var show_all:bool = screen=="benchmark"
 	luggage.position = point(sim.case_cell)
-	luggage.visible = sim.carrier==-1 and (show_all or sim.case_cell in sim.explored)
-	controls.visible = show_all or sim.crane_cell in sim.explored
-	freight.visible = show_all or sim.container_cells.any(func(c):return c in sim.explored)
-	freight.position = point(sim.container_cells[0])+Vector3(1.5,0,.5)
-	kit.lift(freight)
+	if sim.exchange:
+		shown_concealed = sim.concealed
+		shown_groups = sim.groups.duplicate(true)
+		table.visible = sim.mission=="case" and (show_all or sim.targets[0] in sim.explored) and sim.unit_at(sim.targets[0])<0
+		if not sim.taken and table.visible: luggage.position.y += .53
+		for p in cabinets:
+			cabinets[p].visible = show_all or p in sim.explored
+			cabinets[p].position.y = -.72 if prop_hp.get(p,2)==0 else 0.
+		for i in bystanders.size():
+			var c:Dictionary = sim.people[i]
+			var person:Node3D = bystanders[i]
+			person.position = point(c.pos)
+			person.visible = (show_all or c.pos in sim.visible) and sim.unit_at(c.pos)<0
+			if not person.visible: continue
+			kit.set_cover(person,1 if c.hiding else 0,Vector3.ZERO,1.,true)
+			kit.pose(person,"down" if c.hp<=0 else "idle",1. if c.hp<=0 else clock+i)
+	luggage.visible = (not sim.exchange or sim.mission=="case") and sim.carrier==-1 and (show_all or sim.case_cell in sim.explored)
+	controls.visible = sim.crane_cell!=INVALID and (show_all or sim.crane_cell in sim.explored)
+	freight.visible = not sim.container_cells.is_empty() and (show_all or sim.container_cells.any(func(c):return c in sim.explored))
+	if freight.visible:
+		freight.position = point(sim.container_cells[0])+Vector3(1.5,0,.5)
+		kit.lift(freight)
 	for u in sim.units:
 		var body := crew[u.id]
 		shown_hp[u.id] = u.hp
 		if u.hp<=0: fallen[u.id] = true
 		body.position = point(u.pos)
 		body.visible = u.team==0 or u.pos in sim.visible or show_all
+		if body.visible and u.hp>0: cover_stance(u,body,snap)
 	update_roof()
 	refresh_commands()
 
 func update_roof():
+	if not port.roofs.is_empty():
+		var open := {}
+		for p in sim.visible:
+			if p in sim.board.rooms: open[sim.board.rooms[p]] = true
+		for id in port.roofs:
+			port.roofs[id].visible = not roof_override and id not in open and sim.board.rooms.get(floor_hover)!=id
+		return
 	var want := roof_override
 	if screen in ["mission","pause","victory","defeat","help"] or previous=="pause" and screen=="settings":
 		want = want or Rect2i(5,6,9,8).has_point(floor_hover) or Rect2i(5,6,9,8).has_point(hover)
@@ -299,6 +431,9 @@ func title():
 	Engine.max_fps = 60
 	screen = "title"
 	previous = "title"
+	if not current_path.is_empty() and (not sim.exchange or not sim.layout.is_empty()): _switch_mission(Exchange.new(),current_path)
+	legacy_available = sim.exchange and FileAccess.file_exists(legacy_path)
+	can_load = FileAccess.file_exists(save_path)
 	sim.reset()
 	reset_playback()
 	focus = Vector3(14,0,12)
@@ -313,41 +448,67 @@ func title():
 	hide()
 	fog.hide()
 
-func begin(loading := false):
+func frame_deployment():
+	var center := Vector3.ZERO
+	var count := 0
+	for u in sim.units:
+		if u.team!=0 or u.hp<=0: continue
+		center += point(u.pos)
+		count += 1
+	center /= maxi(1,count)
+	# Camera +Z points down the screen. Look a few tiles ahead of the
+	# squad so the opening route has space above the soldiers.
+	var forward := point(objective())-center
+	angle = atan2(-forward.x,-forward.z) if not forward.is_zero_approx() else PI*.25
+	focus = center+forward.normalized()*minf(3.,forward.length()*.5)
+
+func begin(loading := false,legacy := false,design:Dictionary={}):
 	if loading:
-		var f := FileAccess.open(save_path,FileAccess.READ)
+		var f := FileAccess.open(legacy_path if legacy else save_path,FileAccess.READ)
 		var data = f.get_var(false) if f else null
 		if not valid_checkpoint(data):
 			notify("The checkpoint could not be opened.")
 			return
-		if not sim.restore(data.battle):
+		var battle = Sim.new() if legacy else (sim if fixed_map or not sim.exchange and current_path.is_empty() else Exchange.new())
+		if not battle.restore(data.battle):
 			notify("This checkpoint is incompatible.")
 			return
+		if battle!=sim: _switch_mission(battle,legacy_path if legacy else current_path)
 		radio.start(sim,data.get("radio"),true)
 		selected = data.selected
 		angle = data.angle
 		zoom = data.zoom
 		focus = data.focus
 	else:
-		sim.reset(randi())
+		if not current_path.is_empty() and not fixed_map:
+			if design.is_empty():
+				design = Generator.new().generate(randi(),rules,recent)
+				recent.push_front(Generator.signature(design))
+				recent.resize(mini(recent.size(),4))
+			elif Exchange.Layout.validate(design)!="":
+				notify("Check the layout before deploying.")
+				return
+			var next := Exchange.new()
+			next.install(design,randi())
+			_switch_mission(next,current_path)
+		else: sim.reset(randi())
 		radio.start(sim)
 		selected = 0
 		zoom = 14.0
-		angle = PI*.25
-		focus = Vector3(10.9,0,23.7)
+		frame_deployment()
 	goal = focus
 	turn_goal = angle
 	zoom_goal = zoom
 	roof_override = false
-	reset_playback()
+	reset_playback(0. if loading else angle)
 	show()
 	screen = "mission"
 	previous = "pause"
-	sync_world()
+	sync_world(true)
 	camera_pose()
 	if loading: settle_orders()
 	sound.cue("start")
-	if not loading: notify("Recover the case at Customs. Click the objective to locate it.")
+	if not loading: notify(sim.briefing() if sim.exchange else "Recover the case at Customs. Click the objective to locate it.")
 
 func valid_checkpoint(data) -> bool:
 	return data is Dictionary and data.get("version")==save_version and data.get("battle") is Dictionary and data.get("angle") is float and data.get("focus") is Vector3 and data.get("zoom") is float and data.get("selected") in [0,1,2,3]
@@ -356,30 +517,27 @@ func checkpoint():
 	if not ready_for_orders():
 		notify("Wait for your next order before saving.")
 		return
-	var f := FileAccess.open(save_path+".tmp",FileAccess.WRITE)
-	if f:
-		f.store_var({"version":save_version, "battle":sim.dump(), "radio":radio.history, "selected":selected,
-			"angle":turn_goal, "zoom":zoom_goal, "focus":goal})
-		f.flush()
-		var ok := f.get_error()==OK
-		f.close()
-		if ok and DirAccess.rename_absolute(ProjectSettings.globalize_path(save_path+".tmp"), ProjectSettings.globalize_path(save_path))==OK:
-			can_load = true
-			notify("Checkpoint saved")
-			return
+	var snapshot := {"version":save_version, "battle":sim.dump(), "radio":radio.history,
+		"selected":selected,"angle":turn_goal,"zoom":zoom_goal,"focus":goal}
+	if valid_checkpoint(snapshot) and sim._valid_snapshot(snapshot.battle) and Editor.Session.replace(save_path,snapshot):
+		can_load = true
+		notify("Checkpoint saved")
+		return
 	notify("Couldn't write checkpoint")
 
-func reset_playback():
+func reset_playback(squad_heading:=0.):
+	contact_view.clear()
 	hover = INVALID
 	floor_hover = INVALID
 	confirm_cell = INVALID
 	forecast.clear()
 	clear_cutaways()
 	for u in sim.units:
-		crew[u.id].rotation.y = INITIAL_HEADING[u.id] if u.team==0 else PI+.32
+		crew[u.id].rotation.y = squad_heading+INITIAL_HEADING[u.id] if u.team==0 else PI+.32
 	queue.clear()
 	current.clear()
 	messages.clear()
+	waves.clear()
 	log_lines.clear()
 	mode = "move"
 	ai_delay = 0
@@ -422,20 +580,20 @@ func camera_pose():
 	camera.size = zoom
 	if distant!=(zoom>=21.0):
 		distant = zoom>=21.0
-		for actor in crew: kit.set_distance(actor,zoom)
+		for actor in crew+bystanders: kit.set_distance(actor,zoom)
 
 func pan(v: Vector2):
 	var right := Vector3(cos(angle),0,-sin(angle))
 	var down := Vector3(sin(angle),0,cos(angle))
 	goal += (right*v.x+down*v.y*1.46)*zoom
-	goal.x = clampf(goal.x,0,31)
-	goal.z = clampf(goal.z,0,31)
+	goal.x = clampf(goal.x,0,sim.extent-1)
+	goal.z = clampf(goal.z,0,sim.extent-1)
 
 func move_view(dt: float):
 	if idle_view():
 		fog.hide()
 		return
-	if screen=="mission":
+	if screen=="mission" and contact_view.is_empty():
 		var axes := Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W)))
 		if axes.length()>0:
 			pan(axes.normalized()*dt*.84)
@@ -444,7 +602,7 @@ func move_view(dt: float):
 		focus = focus.lerp(goal,weight)
 		angle = lerpf(angle,turn_goal,1-exp(-dt*10))
 	camera_pose()
-	gantry.visible = screen=="benchmark" or (controls.visible and zoom>20 and not Rect2i(18,5,13,11).has_point(hover))
+	gantry.visible = screen=="benchmark" or (controls.visible and zoom>20 and not Rect2i(sim.crane_cell-Vector2i(2,8),Vector2i(13,11)).has_point(hover))
 	fog.track(self)
 
 func select_unit(id: int,center := false):
@@ -467,6 +625,9 @@ func cycle(direction := 1) -> bool:
 # Manual selection of a spent soldier must remain possible between batches.
 func settle_orders():
 	if screen!="mission" or not ready_for_orders() or sim.can_order(selected): return
+	if sim.exchange and sim.boarding().ready:
+		if sim.units[selected].hp<=0: select_unit(sim.carrier)
+		return
 	if not cycle(): end_squad_turn()
 
 func end_squad_turn():
@@ -494,6 +655,10 @@ func floor_at(mouse:Vector2) -> Vector2i:
 func tile_at(mouse:Vector2, ground_cell:Vector2i=INVALID) -> Vector2i:
 	var cell := ground_cell if ground_cell!=INVALID else floor_at(mouse)
 	if cell==INVALID or mode=="grenade": return cell
+	# A sprint only accepts destinations. Shift also lets the player look
+	# through a standing soldier when their silhouette overlaps a walkable tile.
+	if cell in reachable and (mode=="special" or Input.is_key_pressed(KEY_SHIFT)):
+		return cell
 	var ray := camera.project_ray_origin(mouse)
 	var dir := camera.project_ray_normal(mouse)
 	# A standing model can sit several screen pixels above its own tile.
@@ -503,10 +668,12 @@ func tile_at(mouse:Vector2, ground_cell:Vector2i=INVALID) -> Vector2i:
 			if not crew[u.id].visible or u.hp<=0: continue
 			var px := project(point(u.pos)+Vector3.UP*.58)
 			var delta := (mouse-px)*Vector2(1,.56)
-			if delta.length()<hud.size.y/zoom*.345 and delta.length()<closest:
+			var radius := .21 if cell in reachable else .345
+			if delta.length()<hud.size.y/zoom*radius and delta.length()<closest:
 				closest = delta.length()
 				cell = u.pos
 		if closest<1e8: return cell
+		if mode=="move" and cell in reachable: return cell
 		# Test the upper part of nearby solid objects as well as their
 		# footprint. The nearest visible face wins at every camera angle.
 		if mode in ["move","attack"] or mode=="special" and sim.units[selected].role=="Engineer":
@@ -516,9 +683,6 @@ func tile_at(mouse:Vector2, ground_cell:Vector2i=INVALID) -> Vector2i:
 					var at := Vector2i(x,z)
 					if at not in sim.visible or not sim.props.has(at) or sim.props[at].hp<=0: continue
 					var def:Dictionary = sim.props[at]
-					# A visible wall in front of a legal move never steals
-					# its click. Explicit targeting still hits the wall.
-					if mode=="move" and cell in reachable and def.kind in ["wall","window"]: continue
 					var width := .26 if def.kind in ["wall","window","fence"] else .82
 					var dims := Vector3(.95,PROP_HEIGHTS[def.kind],width)
 					if def.axis=="z": dims = Vector3(width,dims.y,.95)
@@ -534,20 +698,52 @@ func tile_at(mouse:Vector2, ground_cell:Vector2i=INVALID) -> Vector2i:
 # An adjoining wall therefore stays dimmed as the mouse crosses its seams.
 func find_cutaways():
 	obscuring_walls.clear()
-	if not ready_for_orders() or screen!="mission" or hover==INVALID: return
+	if screen!="mission": return
+	if sim.exchange:
+		# Follow the actual chest (the floor anchor stays at tile center).
+		# Keep a deliberately targeted obstacle solid for the attack preview.
+		for u in sim.units:
+			var body := crew[u.id]
+			if u.hp<=0 or not body.visible or not Rect2(Vector2.ZERO,hud.size).grow(100).has_point(project(body.position)): continue
+			var chest:Vector3 = kit.chest(body)
+			var eye := camera.global_basis.z
+			for mesh in port.buildings:
+				if mesh.get_aabb().intersects_ray(chest,eye)!=null: obscuring_walls[mesh] = true
+			var here := Vector2i(roundi(body.position.x),roundi(body.position.z))
+			for x in range(here.x-2,here.x+3):
+				for z in range(here.y-2,here.y+3):
+					var c := Vector2i(x,z)
+					if c in sim.container_cells and freight.visible:
+						_fade_mesh(freight,chest,eye,.07)
+					if c not in sim.props or c not in sim.visible: continue
+					var base:Vector2i = sim._base(c)
+					if prop_hp.get(base,0)<=0 or not props[base].visible: continue
+					if hover in sim.props and sim._base(hover)==base and mode in ["attack","special","move"]: continue
+					_fade_mesh(props[base],chest,eye,.075)
+	if not ready_for_orders() or hover==INVALID: return
 	if hover not in reachable and mode!="grenade": return
 	if hover not in sim.explored or floor_hover!=hover: return
 	var toward_camera := camera.global_basis.z
+	if freight.visible: fade_in_front(freight,toward_camera)
+	for mesh in port.buildings:
+		if mesh.get_aabb().intersects_ray(point(hover),toward_camera)!=null: obscuring_walls[mesh] = true
 	for x in range(hover.x-2,hover.x+3):
 		for z in range(hover.y-2,hover.y+3):
 			var c := Vector2i(x,z)
-			if c==hover or prop_hp.get(c,-1)<=0 or not props[c].visible: continue
+			if c==hover or not sim.props.has(c): continue
 			var data:Dictionary = sim.props[c]
-			if data.kind not in ["wall","window"]: continue
-			var span := Vector3(1.86,1.64,1.08) if data.axis=="x" else Vector3(1.08,1.64,1.86)
-			var bounds := AABB(point(c)-span*Vector3(.5,0,.5),span)
-			if bounds.intersects_ray(point(hover),toward_camera)!=null:
-				obscuring_walls[props[c].get_child(0)] = true
+			var base:Vector2i = data.other if data.get("trailing",false) else c
+			if prop_hp.get(base,-1)<=0 or not props[base].visible: continue
+			fade_in_front(props[base],toward_camera,.39 if data.kind in ["wall","window"] else .18)
+
+func fade_in_front(prop:Node3D,toward_camera:Vector3,margin:=.18):
+	_fade_mesh(prop,point(hover),toward_camera,margin)
+
+func _fade_mesh(prop:Node3D,origin:Vector3,toward_camera:Vector3,margin:float):
+	var mesh := prop.get_child(0) as MeshInstance3D
+	var bounds := mesh.global_transform * mesh.get_aabb()
+	if bounds.grow(margin).intersects_ray(origin,toward_camera)!=null:
+		obscuring_walls[mesh] = true
 
 func clear_cutaways():
 	obscuring_walls.clear()
@@ -581,7 +777,8 @@ func update_mouse(mouse := Vector2.INF):
 	var previous_floor := floor_hover
 	floor_hover = INVALID
 	if screen=="mission":
-		if mode=="grenade" and (button.begins_with("badge") or button in ["waypoint","crane"]):
+		var ground_only := mode=="grenade" or (not reachable.is_empty() and (mode=="special" or Input.is_key_pressed(KEY_SHIFT)))
+		if ground_only and (button.begins_with("badge") or button in ["waypoint","crane","relay2"]):
 			button = ""
 		if button.begins_with("badge"):
 			var id := int(button.trim_prefix("badge"))
@@ -593,8 +790,10 @@ func update_mouse(mouse := Vector2.INF):
 			if hover not in sim.explored: hover = INVALID
 	if floor_hover!=previous_floor: update_roof()
 	find_cutaways()
-	if hover==last_hover and button==last_button: return
-	if hover!=confirm_cell or mode!="grenade": confirm_cell = INVALID
+	var direct:bool = sim.exchange and sim.concealed and Input.is_key_pressed(KEY_CTRL)
+	if hover==last_hover and button==last_button and direct==direct_route: return
+	direct_route = direct
+	if hover!=confirm_cell: confirm_cell = INVALID
 	last_hover = hover
 	last_button = button
 	update_roof()
@@ -606,8 +805,7 @@ func update_mouse(mouse := Vector2.INF):
 	if hover not in sim.visible:
 		if hover in reachable:
 			prediction = sim.preview(selected,mode,hover)
-			route = sim.path(selected,hover)
-			forecast = sim.forecast(selected,hover)
+			preview_route()
 		else:
 			chosen = ""
 		return
@@ -622,8 +820,18 @@ func update_mouse(mouse := Vector2.INF):
 			chosen = "interact"
 	prediction = sim.preview(selected,chosen,hover)
 	if prediction.ok and hover in reachable and chosen in ["move","special"]:
-		route = sim.path(selected,hover)
-		forecast = sim.forecast(selected,hover)
+		preview_route()
+
+func preview_route():
+	route = sim.path(selected,hover,chosen,direct_route)
+	if sim.exchange and sim.concealed and not direct_route and route!=sim.path(selected,hover,chosen,true):
+		prediction.quiet = true
+	forecast = sim.forecast(selected,hover)
+	var risk:Vector2i = sim.first_exposure(route)
+	if risk!=INVALID: prediction.exposure = risk
+	if sim.exchange:
+		var sight:Vector2i = sim.detection_tile(route)
+		if sight!=INVALID: prediction.spotted = sight
 
 func command(action: String,cell: Vector2i):
 	if not ready_for_orders(): return
@@ -633,21 +841,46 @@ func command(action: String,cell: Vector2i):
 		notify(check.text)
 		sound.cue("deny")
 		return
-	if action=="grenade" and check.friendly and confirm_cell!=cell:
+	if check.get("friendly",false) and confirm_cell!=cell:
 		confirm_cell = cell
 		sound.cue("deny")
 		hud.queue_redraw()
 		return
 	toast_time = 0
 	mode = "move"
-	enqueue(sim.act(selected,action,cell))
+	enqueue(sim.act(selected,action,cell,direct_route))
 
 func enqueue(events: Array):
-	queue.append_array(events)
+	# Start visible wavefronts at the frame the sound plays, even when a
+	# chain of debris, injury and witness events follows the same shot.
+	var sources := {}
+	for e in events:
+		if sim.exchange:
+			if e.get("simultaneous",false): continue
+			if e.type=="contact":
+				contact_view = {"focus":focus,"zoom":zoom,"angle":angle,
+					"goal":goal,"turn":turn_goal,"target_zoom":zoom_goal}
+				dragging = false
+			if e.type=="attack":
+				sources[Vector3i(e.id,0,sim.gun_radius(e.id))] = e
+			elif e.type in ["grenade","blast"]:
+				sources[Vector3i(e.cell.x,e.cell.y,16 if e.type=="grenade" else 20)] = e
+			elif e.type=="wave":
+				var key := Vector3i(e.cell.x,e.cell.y,e.radius)
+				if e.has("gun"): key = Vector3i(e.gun,0,e.radius)
+				if key in sources:
+					sources[key].wave = e
+					sources.erase(key)
+					continue
+		queue.append(e)
 	refresh_commands()
 	if queue.is_empty():
 		sync_world()
-		if screen=="mission": radio.observe(sim)
+		if screen=="mission":
+			radio.observe(sim)
+			if sim.outcome!="":
+				screen = sim.outcome
+				sound.cue("start" if screen=="victory" else "deny")
 
 func world_click():
 	if not ready_for_orders(): return
@@ -660,7 +893,17 @@ func world_click():
 		command(chosen,hover)
 
 func objective() -> Vector2i:
-	return sim.case_cell if sim.carrier<0 else Vector2i(24,0)
+	if sim.exchange: return sim.destination()
+	return sim.case_cell if sim.carrier<0 else sim.exits[1]
+
+func finish_game():
+	set_process(false)
+	set_process_input(false)
+	if sound.ambience:
+		# Let the mixer release looping WAV playbacks before the scene goes away.
+		sound.set_mute(true)
+		await get_tree().create_timer(.12).timeout
+	get_tree().quit()
 
 func handle(key: String):
 	if key=="": return
@@ -670,19 +913,13 @@ func handle(key: String):
 		"start": begin()
 		"exit":
 			save_settings()
-			get_tree().quit()
-		"view_update":
-			if screen=="title" and update_tag!="":
-				if OS.shell_open(ReleaseCheck.RELEASE_PAGE+update_tag)==OK:
-					update_tag = ""
-				else:
-					notify("Couldn't open GitHub. Please try again.")
-		"later": update_tag = ""
+			finish_game()
 		"resume": screen = "mission"
 		"title": title()
 		"pause": screen = "pause"
 		"checkpoint": checkpoint()
 		"load": begin(true)
+		"legacy": begin(true,true)
 		"settings", "help":
 			previous = screen
 			screen = key
@@ -710,8 +947,8 @@ func handle(key: String):
 			save_settings()
 		"bench": start_benchmark(600.0)
 		"objective": goal = point(objective())
-		"crane","waypoint":
-			var cell: Vector2i = sim.crane_cell if key=="crane" else objective()
+		"crane","waypoint","relay2":
+			var cell: Vector2i = sim.crane_cell if key=="crane" else (sim.targets[1] if key=="relay2" else objective())
 			if ready_for_orders() and sim.preview(selected,"interact",cell).ok:
 				command("interact",cell)
 			else:
@@ -727,12 +964,18 @@ func handle(key: String):
 				select_unit(int(key[-1]),true)
 			elif key=="end":
 				end_squad_turn()
+			elif key=="ferry" and sim.exchange and sim.boarding().ready:
+				enqueue(sim.take_ferry())
 			elif key=="interact":
+				if sim.exchange and sim.boarding().ready: return
 				var cell := nearest_action()
 				if cell!=INVALID: command("interact",cell)
-				else: notify("Move next to the case or crane, or board from a ferry tile.")
-			elif sim.units[selected].ap<=0 and key in ["attack","special","grenade"]:
+				elif sim.exchange and sim.carrier>=0: notify("Waiting at the "+sim.exit_kind+" for "+", ".join(sim.boarding().missing))
+				else: notify(sim.briefing() if sim.exchange else "Move next to the case or crane, or board from a ferry tile.")
+			elif sim.units[selected].ap<=0 and key in ["attack","special","grenade","overwatch"]:
 				notify("No AP remaining. Use Tab to change soldiers." if not sim.can_order(selected) else "Use Space for your free interaction.")
+			elif key=="overwatch":
+				command("overwatch",sim.units[selected].pos)
 			elif key=="grenade" and sim.units[selected].grenades<=0:
 				notify("No grenades remaining.")
 			elif key=="special" and sim.units[selected].special_round==sim.round_no:
@@ -742,7 +985,52 @@ func handle(key: String):
 				set_mode(key if mode!=key else "move")
 	hud.queue_redraw()
 
+func open_editor():
+	if screen!="title" and (screen!="mission" or not ready_for_orders()):
+		notify("Open the workshop between squad orders")
+		return
+	if screen=="mission" and not sim.exchange:
+		notify("This legacy checkpoint uses a fixed map. Open F2 from the title.")
+		return
+	editor = Editor.new()
+	hud.get_parent().add_child(editor)
+	editor.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	editor.open(self)
+
+func resume_design(session,next):
+	var old = session.old
+	var rotations := {}
+	for i in crew.size(): rotations[old.actor_ids[i]] = crew[i].rotation.y
+	var history:Dictionary = radio.history.duplicate()
+	for id in old.actor_ids.size(): history.erase(id)
+	for id in next.actor_ids.size():
+		if radio.history.has(old.actor_ids.find(next.actor_ids[id])): history[id] = true
+	_switch_mission(next,current_path)
+	mode = "move"
+	hover = INVALID
+	floor_hover = INVALID
+	last_hover = INVALID
+	button = ""
+	confirm_cell = INVALID
+	prediction.clear()
+	forecast.clear()
+	route.clear()
+	for i in crew.size(): crew[i].rotation.y = rotations.get(sim.actor_ids[i],0.)
+	radio.start(sim,history,true)
+	sync_world(true)
+	camera_pose()
+	enqueue(session.settle(sim))
+	if queue.is_empty(): settle_orders()
+
 func _input(event: InputEvent):
+	if editor:
+		editor.handle_input(event)
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F2:
+		open_editor()
+		return
+	if screen=="mission" and not contact_view.is_empty():
+		if not (event is InputEventKey and event.keycode in [KEY_ESCAPE,KEY_F11]): return
 	if volume_drag!="":
 		if screen=="settings" and event is InputEventMouseMotion and event.button_mask&MOUSE_BUTTON_MASK_LEFT:
 			adjust_volume(event.position.x)
@@ -754,8 +1042,7 @@ func _input(event: InputEvent):
 		var code: int = event.physical_keycode if event.physical_keycode else event.keycode
 		if event.keycode==KEY_ESCAPE:
 			match screen:
-				"title":
-					if update_tag!="": handle("later")
+				"title": return
 				"mission":
 					if mode!="move": set_mode("move")
 					else: handle("pause")
@@ -777,8 +1064,9 @@ func _input(event: InputEvent):
 					if ready_for_orders(): cycle(-1 if event.shift_pressed else 1)
 				KEY_F: handle("attack")
 				KEY_G: handle("grenade")
+				KEY_O: handle("overwatch")
 				KEY_R: handle("special")
-				KEY_SPACE: handle("interact")
+				KEY_SPACE: handle("ferry" if sim.exchange and sim.boarding().ready else "interact")
 				KEY_ENTER: handle("end")
 				KEY_C: handle("objective")
 				KEY_H: handle("help")
@@ -811,7 +1099,11 @@ func _input(event: InputEvent):
 		pan(-event.relative/hud.size.y)
 
 func popup(cell:Vector2i,label:String,col:Color):
-	messages.append({"at":point(cell)+Vector3.UP*1.55,"text":label,"color":col,"age":0.0})
+	messages.append({"at":point(cell)+Vector3.UP*1.33,"text":label,"color":col,"age":0.0})
+
+func play_wave(e:Dictionary):
+	var wave:Dictionary = e.wave if e.has("wave") else e
+	waves.append({"cell":wave.cell,"radius":wave.radius,"age":0.})
 
 func animate_grenade(e:Dictionary,t:float):
 	if e.has("played") or not e.get("visible_effect",false): return
@@ -819,6 +1111,8 @@ func animate_grenade(e:Dictionary,t:float):
 		e["played"] = true
 		if e.has("token"): e.token.queue_free()
 		ground.blast(point(e.cell))
+		if e.has("impacts"): blast_impacts(e)
+		if e.has("wave"): play_wave(e)
 		sound.cue("grenade",project(point(e.cell)),e.cell)
 	elif t>=.36 and crew[e.id].visible:
 		if not e.has("token"):
@@ -840,6 +1134,41 @@ func animate_grenade(e:Dictionary,t:float):
 		var start := crew[e.id].position+Vector3.UP*1.05
 		e.token.position = start.lerp(point(e.cell),f)+Vector3.UP*(4.*f*(1.-f))
 
+func blast_impacts(e:Dictionary):
+	shown_groups = sim.groups.duplicate(true)
+	e.victims = {}
+	for impact in e.impacts:
+		if impact.type=="hit":
+			var id:int = impact.id
+			shown_hp[id] = maxi(0,shown_hp[id]-impact.damage)
+			popup(impact.cell,"−"+str(impact.damage),Color("ff886e"))
+			e.victims[id] = impact
+		elif impact.type=="down":
+			fallen[impact.id] = true
+		elif impact.type=="prop":
+			show_prop(impact.cell,impact.health)
+			ground.burst(point(impact.cell))
+		elif impact.type=="scream":
+			sound.cue("scream",project(point(impact.cell)),impact.cell)
+		elif impact.has("person"):
+			popup(impact.cell,"−"+str(impact.damage),Color("ffe3ab"))
+		elif impact.type=="notice": notify(impact.text)
+		if impact.type!="prop": log_event(impact)
+
+func animate_impacts(e:Dictionary,t:float):
+	for id in e.victims:
+		var hit:Dictionary = e.victims[id]
+		var kick := point(hit.cell-e.cell).normalized()
+		kit.pose(crew[id],"down" if fallen.has(id) else "hit",t,kick)
+	for impact in e.impacts:
+		if impact.has("person"):
+			kit.pose(bystanders[impact.person],"down" if impact.fatal else "hit",t)
+
+func log_event(e:Dictionary):
+	if e.text.is_empty(): return
+	log_lines.push_front([e.text,clock])
+	log_lines.resize(mini(log_lines.size(),3))
+
 func begin_event() -> void:
 	current = queue.pop_front()
 	var e := current
@@ -847,42 +1176,57 @@ func begin_event() -> void:
 	var cell: Vector2i = e.cell
 	elapsed = 0
 	duration = .4
+	if e.type=="blast" and cell not in sim.visible:
+		blast_impacts(e)
+		duration = .01 if e.impacts.is_empty() else .46
+		return
 	if id>=0:
 		var body := crew[id]
-		body.visible = sim.units[id].team==0 or sim.units[id].pos in sim.visible or screen=="benchmark"
+		body.visible = e.get("shooter_seen",e.get("seen",sim.units[id].team==0 or sim.units[id].pos in sim.visible)) or screen=="benchmark"
+		if e.type=="attack" and "target" in e:
+			crew[e.target].visible = e.target_seen or screen=="benchmark"
 		if e.type=="move" and sim.units[id].team==1 and screen!="benchmark":
 			body.visible = e.path.any(func(k): return k in sim.visible)
-		if (not body.visible or e.type=="prop") and cell not in sim.visible and screen!="benchmark":
+		if (not body.visible or e.type=="prop") and cell not in sim.visible and not e.get("target_seen",false) and screen!="benchmark":
 			duration = .012
 			return
 		if e.type in ["attack","special","interact","crane","grenade"] and body.position.distance_to(point(cell))>.1:
-			body.look_at(point(cell))
+			var aim := point(cell)-body.position-point(e.get("lean",Vector2i.ZERO))*.48
+			e.facing = atan2(-aim.x,-aim.z)
+			e.start_facing = body.rotation.y
 		var px := project(point(cell))
-		if body.visible and cell in sim.visible and not Rect2(hud.size*.14,hud.size*.72).has_point(px):
+		if contact_view.is_empty() and body.visible and cell in sim.visible and not Rect2(hud.size*.14,hud.size*.72).has_point(px):
 			goal = point(cell)
-	if e.text!="" and e.type!="move" and (id<0 or crew[id].visible or e.type=="prop"):
-		log_lines.push_front([e.text,clock])
-		log_lines.resize(mini(log_lines.size(),3))
+	if e.type not in ["move","attack","notice"] and (id<0 or crew[id].visible or e.type=="prop"):
+		log_event(e)
 	match e.type:
+		"contact":
+			shown_groups = sim.groups.duplicate(true)
+			begin_contact(e)
 		"move":
-			duration = .16*(e.path.size()-1)
+			duration = prepare_walk(e)
 		"attack":
-			duration = .48
+			duration = .6
+			if e.hit and not queue.is_empty() and queue.front().type in ["hit","prop"]:
+				e.impact = queue.pop_front()
+		"overwatch":
+			duration = .22
+			if crew[id].visible: sound.cue("click")
+		"order":
+			duration = .55
+			popup(sim.units[e.target].pos,"MARKED",Color("ffaf77"))
+			sound.cue("open_radio")
 		"grenade":
-			duration = .79
+			duration = 1.05 if e.has("impacts") else .79
 			current["visible_effect"] = cell in sim.visible or screen=="benchmark"
 		"hit":
-			shown_hp[id] = maxi(0,shown_hp[id]-e.damage)
-			popup(cell,"−"+str(e.damage),Color("ff886e"))
-			sound.cue("hit",project(point(cell)),cell)
+			show_impact(e)
 			duration = .24
 		"down":
 			duration = .46
 		"prop":
-			sync_props()
-			ground.burst(point(cell))
+			show_impact(e)
 			duration = .22
-			sound.cue(Sound.MATERIAL.get(sim.props[cell].kind,"rubble"),project(point(cell)),cell)
 		"special","interact":
 			if "heal" in e: popup(cell,"+"+str(e.heal),Color("87ffce"))
 			sound.cue("restore")
@@ -893,13 +1237,183 @@ func begin_event() -> void:
 		"turn":
 			duration = .42
 			sound.cue("turn")
-		"notice": notify(e.text)
+		"depart":
+			sound.cue("restore")
+		"wave":
+			play_wave(e)
+			duration = .01
+		"heard":
+			if e.text.begins_with("Blast"): sound.cue("grenade")
+			duration = .01
+		"walk": duration = .105*(e.path.size()-1)
+		"scream":
+			sound.cue("scream",project(point(cell)),cell)
+			duration = .055
+		"blast":
+			ground.blast(point(cell))
+			blast_impacts(e)
+			if e.has("wave"): play_wave(e)
+			sound.cue("grenade",project(point(cell)),cell)
+			duration = .46
+		"notice":
+			if e.get("exposed",false): shown_concealed = false
+			elif id<0 or crew[id].visible: log_event(e)
+			notify(e.text)
+			if "Radio" in e.text: sound.cue("open_radio")
 	duration = maxf(duration,.01)
+
+func show_impact(e:Dictionary):
+	var cell:Vector2i = e.cell
+	var at := project(point(cell))
+	if e.type=="hit":
+		shown_hp[e.id] = maxi(0,shown_hp[e.id]-e.damage)
+		popup(cell,"−"+str(e.damage),Color("ff886e"))
+		sound.cue("hit",at,cell)
+		sound.cue("strike",at,cell)
+	else:
+		sync_props()
+		ground.burst(point(cell))
+		sound.cue(Sound.MATERIAL.get(sim.props[cell].kind,"rubble"),at,cell)
+
+func animate_shot(e:Dictionary,t:float):
+	var body := crew[e.id]
+	var target:int = e.get("target",-1)
+	var seen:bool = target<0 or crew[target].visible
+	if body.visible:
+		kit.pose(body,"attack",t,point(e.get("lean",Vector2i.ZERO)))
+	if target>=0 and seen and e.target_lean!=Vector2i.ZERO and t<.36:
+		kit.pose(crew[target],"peek",t,point(e.target_lean))
+	if t>=.28 and not e.has("played"):
+		e.played = true
+		# No line, name, panning or flash from an unseen guard.
+		if body.visible:
+			var cell := Vector2i(roundi(body.position.x),roundi(body.position.z))
+			e.muzzle = kit.muzzle(body)
+			sound.cue("attack",project(e.muzzle),cell)
+			sound.cue("report",project(e.muzzle),cell)
+			ground.muzzle_flash(e.muzzle)
+			if e.has("wave"): play_wave(e)
+		else:
+			sound.cue("attack")
+		if seen:
+			e.destination = kit.chest(crew[target]) if target>=0 else point(e.cell)+Vector3.UP*.64
+			if "stray" in e: e.destination = point(e.stray)+Vector3.UP*.47
+			elif not e.hit: e.destination += Vector3.UP*.68+camera.basis.x*.23
+	if t>=.36 and seen:
+		if not e.has("landed"):
+			e.landed = true
+			if body.visible: log_event(e)
+			if not e.hit:
+				popup(e.cell,"MISS",Color.WHITE)
+				sound.cue("whizz",project(e.destination),e.cell)
+			elif "impact" in e:
+				show_impact(e.impact)
+				log_event(e.impact)
+		if e.hit and target>=0:
+			var kick:Vector3 = (point(e.cell)-body.position).normalized() if body.visible else Vector3.ZERO
+			kit.pose(crew[target],"hit",(t-.36)/.64,kick)
+		elif target>=0 and e.target_lean!=Vector2i.ZERO:
+			kit.pose(crew[target],"peek",t,point(e.target_lean))
+
+func begin_contact(e:Dictionary):
+	# The triggering order has finished. Refresh the fog here without
+	# snapping the guards to the ends of their runs.
+	sync_props()
+	fog.discover(sim)
+	var frame := AABB()
+	var seen := false
+	e.runners = {}
+	e.travel = 0.
+	for run in e.runs:
+		crew[run.id].visible = run.path[0] in sim.visible
+		var known := false
+		for tile in run.path:
+			if tile not in sim.visible: continue
+			var at := camera.basis.inverse()*point(tile)
+			frame = frame.expand(at) if seen else AABB(at,Vector3.ZERO)
+			seen = true
+			known = true
+		if known and run.path.size()>1:
+			run.time = prepare_walk(run)*.8
+			e.travel = maxf(e.travel,run.time)
+			e.runners[run.id] = run
+	if not seen:
+		duration = .01
+		return
+	# Reserve the top and bottom HUD strips and a smaller horizontal
+	# margin. Keep focus on the ground plane shared by camera and fog.
+	var aspect:float = hud.size.x/maxf(1.,hud.size.y)
+	var center := camera.basis*frame.get_center()+Vector3.UP*.6
+	e.center = center-camera.basis.z*(center.y/camera.basis.z.y)
+	var fit := maxf((frame.size.x+2.5)*1.12/aspect,(frame.size.y+1.8)*1.45)
+	e.near = clampf(maxf(fit,zoom*.62),CLOSE_ZOOM,zoom)
+	e.approach = .54+clampf(focus.distance_to(e.center)/zoom-1.,0.,2.)*.16
+	e.departure = e.approach+.06
+	duration = e.approach+e.travel+.22+e.departure
+
+func animate_contact(e:Dictionary,dt:float):
+	if not e.has("center"): return
+	var f := clampf(minf(elapsed/e.approach,(duration-elapsed)/e.departure),0.,1.)
+	var blend := f*f*f*(f*(f*6.-15.)+10.)
+	focus = contact_view.focus.lerp(e.center,blend)
+	zoom = lerpf(contact_view.zoom,e.near,blend)
+	if elapsed<e.approach: return
+	for id in e.runners:
+		var run:Dictionary = e.runners[id]
+		if not run.has("settled"):
+			var fraction := clampf((elapsed-e.approach)/run.time,0.,1.)
+			animate_walk(run,fraction,dt)
+			if fraction<1.: continue
+			run.settled = true
+			if crew[id].visible: cover_stance(sim.units[id],crew[id],false)
+		if crew[id].visible:
+			kit.settle(crew[id],dt)
+			kit.pose(crew[id],"idle",clock+id)
+
+func prepare_walk(e:Dictionary) -> float:
+	e.lengths = [0.]
+	for i in range(1,e.path.size()):
+		e.lengths.append(e.lengths.back()+e.path[i].distance_to(e.path[i-1]))
+	if e.has("spotted"): e.reveal_at = e.lengths[e.path.find(e.spotted.step)]
+	return .16*e.lengths.back()
+
+func animate_walk(e:Dictionary,t:float,dt:float):
+	var body := crew[e.id]
+	# Advance the root and feet by distance. Diagonal steps are longer.
+	var length:float = e.lengths.back()
+	var along := t*length
+	var remaining := length-along
+	if remaining<.8: along+=remaining*(1.-remaining/.8)**2
+	if e.has("reveal_at") and along>=e.reveal_at:
+		shown_concealed = false
+		shown_groups = sim.groups.duplicate(true)
+		notify(e.spotted.text)
+		e.erase("reveal_at")
+	var i := 0
+	while i+2<e.path.size() and e.lengths[i+1]<=along: i+=1
+	var start := point(e.path[i])
+	var end := point(e.path[i+1])
+	var fraction := inverse_lerp(e.lengths[i],e.lengths[i+1],along)
+	body.position = start.lerp(end,fraction)
+	var dir := end-start
+	body.rotation.y = lerp_angle(body.rotation.y,atan2(-dir.x,-dir.z),1.-exp(-25.*dt))
+	var stride := smoothstep(0.,.45,along)*smoothstep(0.,.67,remaining)
+	kit.pose(body,"walk",along*.16,Vector3.ZERO,stride)
+	var foot := floori(along+.001)
+	if foot>e.get("foot",0) and (not quick or foot%2==1):
+		e.foot = foot
+		var cell:Vector2i = e.path[i+1] if fraction>=.5 else e.path[i]
+		if cell in sim.visible: sound.footstep(cell,project(body.position),foot)
+	if sim.units[e.id].team==1 and screen!="benchmark":
+		body.visible = (e.path[i+1] if fraction>=.5 else e.path[i]) in sim.visible
 
 func playback(dt: float):
 	for u in sim.units:
 		if not crew[u.id].visible or u.id==current.get("id",-1): continue
+		if current.has("runners") and u.id in current.runners: continue
+		if current.has("victims") and u.id in current.victims: continue
 		var prone := fallen.has(u.id)
+		if not prone: kit.settle(crew[u.id],dt)
 		kit.pose(crew[u.id],"down" if prone else "idle",1.0 if prone else clock+u.id)
 	if current.is_empty() and queue.is_empty():
 		if sim.team==1 and sim.outcome=="":
@@ -912,35 +1426,34 @@ func playback(dt: float):
 	var e := current
 	elapsed += dt
 	var t := clampf(elapsed/duration,0,1)
-	if e.id>=0 and (crew[e.id].visible or e.type=="move" and duration>.012):
+	if e.id>=0 and (crew[e.id].visible or e.type in ["move","attack"] and duration>.012):
 		var body := crew[e.id]
+		if "facing" in e:
+			var turn := smoothstep(0.,.27,t)*(1.-smoothstep(.61,1.,t))
+			body.rotation.y = lerp_angle(e.start_facing,e.facing,turn)
 		match e.type:
 			"move":
-				var step: float = t*(e.path.size()-1)
-				var i := mini(floori(step),e.path.size()-2)
-				var start := point(e.path[i])
-				var end := point(e.path[i+1])
-				body.position = start.lerp(end,step-i)
-				body.look_at(body.position+end-start)
-				kit.pose(body,"walk",elapsed)
-				var foot := floori(step+.001)
-				if foot>e.get("foot",0) and (not quick or foot%2==1):
-					e.foot = foot
-					if e.path[foot] in sim.visible:
-						sound.footstep(e.path[foot],project(body.position),foot)
-				if sim.units[e.id].team==1 and screen!="benchmark":
-					body.visible = e.path[i] in sim.visible or e.path[i+1] in sim.visible
+				if e.has("lengths"): animate_walk(e,t,dt)
 			"attack":
-				kit.pose(body,e.type,t,point(e.get("lean",Vector2i.ZERO)))
-				if e.get("target_lean",Vector2i.ZERO)!=Vector2i.ZERO and crew[e.target].visible:
-					kit.pose(crew[e.target],"peek",t,point(e.target_lean))
-				if t>=.27 and not e.has("played"):
-					e["played"] = true
-					sound.cue("attack",project(body.position),Vector2i(roundi(body.position.x),roundi(body.position.z)))
-					if not e.hit: popup(e.cell,"MISS",Color.WHITE)
-			"hit","down","grenade": kit.pose(body,e.type,t)
+				animate_shot(e,t)
+			"hit","down": kit.pose(body,e.type,t)
+			"grenade": kit.pose(body,e.type,minf(1.,elapsed/.79))
 			"interact","special","crane": kit.pose(body,"interact",t)
-	if e.type=="grenade": animate_grenade(e,t)
+	if e.type=="walk":
+		var body:Node3D = bystanders[e.person]
+		var step:float = t*(e.path.size()-1)
+		var i := mini(floori(step),e.path.size()-2)
+		var a := point(e.path[i])
+		var b := point(e.path[i+1])
+		body.visible = e.path[roundi(step)] in sim.visible
+		body.position = a.lerp(b,step-i)
+		body.rotation.y = atan2(a.x-b.x,a.z-b.z)
+		kit.pose(body,"walk",step*.16)
+	if e.type=="grenade": animate_grenade(e,minf(1.,elapsed/.79))
+	if e.has("victims"):
+		var impact_time := .79*.74 if e.type=="grenade" else 0.
+		animate_impacts(e,clampf((elapsed-impact_time)/(duration-impact_time),0.,1.))
+	if e.type=="contact": animate_contact(e,dt)
 	if e.type=="crane" and e.has("from"):
 		var dest := point(sim.container_cells[0])+Vector3(1.5,0,.5)
 		freight.position = e.from.lerp(dest,smoothstep(.18,.82,t))+Vector3.UP*sin(PI*t)*1.5
@@ -957,6 +1470,14 @@ func playback(dt: float):
 		elif sim.team==0:
 			settle_orders()
 			if e.type=="turn": goal = point(sim.units[selected].pos)
+	if e.type=="contact" and not contact_view.is_empty():
+		focus = contact_view.focus
+		goal = contact_view.goal
+		angle = contact_view.angle
+		turn_goal = contact_view.turn
+		zoom = contact_view.zoom
+		zoom_goal = contact_view.target_zoom
+		contact_view.clear()
 
 func start_benchmark(seconds:float):
 	title()
@@ -973,6 +1494,7 @@ func start_benchmark(seconds:float):
 	ground.refresh(self)
 
 func _process(delta: float):
+	if editor: return
 	var dt := minf(.1,delta)
 	sound.mix_harbor(dt, idle_view())
 	clock += dt
@@ -983,7 +1505,9 @@ func _process(delta: float):
 		playback(dt*(2.2 if quick else 1.0))
 		age_messages(dt)
 		if screen=="mission": radio.tick(dt,sound)
-	if not idle_view(): weather.tick(clock)
+	var last_flash:float = weather.flash
+	weather.tick(clock,dt,idle_view(),sound)
+	if last_flash!=weather.flash: port.lightning(weather.flash)
 	move_view(dt)
 	update_mouse(Vector2(-2000,-2000) if qa!="" else Vector2.INF)
 	ground.show_range(self)
@@ -992,6 +1516,8 @@ func _process(delta: float):
 	if qa!="": run_qa()
 
 func age_messages(dt:float):
+	for wave in waves: wave.age += dt
+	while not waves.is_empty() and waves.front().age>1.2: waves.pop_front()
 	for m in messages: m.age += dt
 	while messages.size()>0 and messages[0].age>1.1: messages.pop_front()
 
@@ -1005,7 +1531,7 @@ func run_qa():
 		33:
 			angle += PI
 			turn_goal = angle
-			goal = Vector3(12.35,0,27.35)
+			goal = Vector3(19,0,7) if sim.exchange else Vector3(12.35,0,27.35)
 			focus = goal
 			zoom = CLOSE_ZOOM
 			zoom_goal = zoom
@@ -1013,7 +1539,7 @@ func run_qa():
 		46:
 			angle = PI*.25
 			turn_goal = angle
-			goal = Vector3(16,0,15)
+			goal = Vector3(23,0,13) if sim.exchange else Vector3(16,0,15)
 			focus = goal
 			zoom = 36
 			zoom_goal = zoom
@@ -1028,7 +1554,7 @@ func run_qa():
 			apply_settings(false)
 			begin()
 		75: capture("high")
-		77: get_tree().quit()
+		77: finish_game()
 
 func capture(which:String):
 	await RenderingServer.frame_post_draw

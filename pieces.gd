@@ -103,14 +103,30 @@ func _update_contact(root: Node3D) -> void:
 	# handles stretching and projection, so keep the quad in actor space.
 	material.set_shader_parameter(&"prone",clampf((shadow.scale.z-1.)/.8,0.,1.))
 	shadow.basis = Basis.IDENTITY
+	shadow.position = actor.rig.position+Vector3.UP*.009
 	var offset := Vector3(0,-.063,-.028)
 	for side in [&"foot_L",&"foot_R"]:
 		var foot := actor.bones.get_bone_global_pose(actor.indices[side])
 		material.set_shader_parameter(&"left_sole" if side==&"foot_L" else &"right_sole",(foot*offset)*actor.height)
 
 
-func pose(root: Node3D, anim: String, t: float, peek:=Vector3.ZERO) -> void:
-	_motion.pose(root,anim,t,peek)
+func set_cover(root:Node3D,level:int,normal:Vector3,side:float,snap:bool,contact:=Vector3.ZERO):
+	_motion.set_cover(root,level,normal,side,snap,contact)
+
+func settle(root:Node3D,dt:float):
+	_motion.settle(root,dt)
+
+func muzzle(root:Node3D) -> Vector3:
+	var a:Motion.Actor = root.get_meta(&"character")
+	# Endpoint of the barrel relative to the carry joint in modeling/cast.py.
+	return a.bones.global_transform*a.bones.get_bone_global_pose(a.indices.carry)*(Vector3(42,-2.5,-1)*Motion.U)
+
+func chest(root:Node3D) -> Vector3:
+	var a:Motion.Actor = root.get_meta(&"character")
+	return a.bones.global_transform*a.bones.get_bone_global_pose(a.indices.chest).origin
+
+func pose(root: Node3D, anim: String, t: float, peek:=Vector3.ZERO,stride:=1.) -> void:
+	_motion.pose(root,anim,t,peek,stride)
 	_update_contact(root)
 
 

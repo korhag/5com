@@ -13,7 +13,7 @@ These are proposals for future builds, ordered by the benefit I expect for playe
 | 7 | Hold for overview | Hold a key to pull back and show known objectives and squad positions. Restore the exact previous camera when released. Retain the fog and last-seen terrain. |
 | 8 | Show object durability | While targeting a window, crate or wall, show current and projected durability beside it. Use remembered information only when the object is in fog. |
 | 9 | Preview the crane move | Outline the container’s current and future footprint before committing an action. Mark known obstructions while keeping unseen occupants hidden. |
-| 10 | Add contextual poses | Give soldiers a distinct idle stance at a low barrier, a wall and a doorway. Disable small motions at wide zoom and check that feet stay on the selected tile. |
+| 10 | Tune distant poses | Low crouches, wall stances and doorway leans are in the game. Check when small motions become hard to see at wide zoom and reduce them at that distance. |
 | 11 | Give the squad a debrief | Show who boarded, who carried the case, who went down and which class actions mattered. Keep a quick replay button on the result screen. |
 | 12 | Vary optional goals | Randomly offer one side objective such as recovering an abandoned manifest in the yard. Keep the ferry route viable and avoid forcing a detour or countdown. |
 | 13 | Cache unchanged previews | Reuse forecast data while the cursor stays on the same tile. Invalidate on changes to mode, selection, visibility, cover or actions. Compare idle CPU time before and after. |

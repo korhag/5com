@@ -10,21 +10,52 @@ const LIGHTS := [
 const METAL := Color("2c3437")
 const TRIM := Color("615445")
 static var field:ImageTexture
+static var district := false
+static var poles := LIGHTS.duplicate()
+
+static var resolution := 624
+static var deck := []
+
+static func configure(large:bool,sim=null):
+	district = large
+	resolution = ((sim.extent if sim else 32)+8)*6
+	poles = LIGHTS.duplicate()
+	deck = [Vector2(24.6,-.75),Vector2(10.6,-.75)]
+	if district:
+		var layout = preload("res://layout.gd")
+		var bases:Array = layout.district_lamps(sim) if sim.layout.is_empty() else sim.board.lamps
+		poles.clear()
+		for cell in bases:
+			# Offset within the tile to leave its walking centre clear.
+			poles.append(Vector2(cell)+Vector2(.29,.29))
+		deck.clear()
+		if sim.mission=="case" and sim.exit_kind=="ferry":
+			var x:float = sim.exits[0].x
+			deck = [Vector2(x+1.6,-.75),Vector2(x-12.4,-.75)]
+		else:
+			# The emissive batches also work on all-indoor maps.
+			for p in sim.exits: deck.append(Vector2(p))
+		if not sim.layout.is_empty():
+			for o in sim.layout.objects.values():
+				if o.kind=="room": deck.append(Vector2(o.p)+Vector2(o.span)*.5)
+	_bake()
 
 static func irradiance() -> ImageTexture:
-	if field: return field
-	# 40 square tiles with four tiles of blank border on every side.
-	var image := Image.create(256,256,false,Image.FORMAT_R8)
+	if not field: _bake()
+	return field
+
+static func _bake() -> void:
+	var image := Image.create(resolution,resolution,false,Image.FORMAT_R8)
 	image.fill(Color.BLACK)
-	for pt in LIGHTS + [Vector2(24.6,-.75), Vector2(10.6,-.75)]:
-		var center:Vector2 = (pt+Vector2(4,4))*6.4
-		for y in range(maxi(0,int(center.y)-24),mini(256,int(center.y)+25)):
-			for x in range(maxi(0,int(center.x)-24),mini(256,int(center.x)+25)):
-				var distance := (Vector2(x+.5,y+.5)-center).length()/6.4
+	for pt in poles + deck:
+		var center:Vector2 = (pt+Vector2(4,4))*6.
+		for y in range(maxi(0,int(center.y)-24),mini(resolution,int(center.y)+25)):
+			for x in range(maxi(0,int(center.x)-24),mini(resolution,int(center.x)+25)):
+				var distance := (Vector2(x+.5,y+.5)-center).length()/6.
 				var light := 1.-smoothstep(.2,3.72,distance)
 				image.set_pixel(x,y,Color(light*light,0,0))
-	field = ImageTexture.create_from_image(image)
-	return field
+	if field: field.set_image(image)
+	else: field = ImageTexture.create_from_image(image)
 
 static func install(parent:Node3D, bulbs:Batch, shadows:Batch, metal:Material):
 	var m := Batch.new()
@@ -44,7 +75,7 @@ static func install(parent:Node3D, bulbs:Batch, shadows:Batch, metal:Material):
 	var card := QuadMesh.new()
 	card.size = Vector2(2.17,2.17)
 	card.material = haze
-	for pos in LIGHTS:
+	for pos in poles:
 		m.place(pos.x,0,pos.y)
 		shadows.place(pos.x,0,pos.y)
 		bulbs.place(pos.x,0,pos.y)
@@ -65,6 +96,6 @@ static func install(parent:Node3D, bulbs:Batch, shadows:Batch, metal:Material):
 		light.position = Vector3(pos.x,2.26,pos.y)
 		light.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(light)
-	m.finish(parent,"Quayside lanterns",metal)
+	if not poles.is_empty(): m.finish(parent,"Quayside lanterns",metal)
 	shadows.place()
 	bulbs.place()

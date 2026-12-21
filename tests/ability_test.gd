@@ -60,13 +60,13 @@ func player_action():
 	check(not sim.preview(0,"grenade",Vector2i(11,20)).ok,"range enforced")
 	check(sim.preview(0,"grenade",sim.units[0].pos).friendly,"self counts as friendly")
 	var offer := sim.preview(0,"grenade",center)
-	check(offer.ok and offer.cost==1 and offer.damage==2 and offer.friendly,"cost and warning")
+	check(offer.ok and offer.cost==2 and offer.ends_turn and offer.damage==2 and offer.friendly,"cost and warning")
 	check(offer.victims.size()==2 and 1 in offer.victims and 4 in offer.victims,"visible units")
 	check(Vector2i(10,24) in offer.objects and offer.area.size()==9,"area and cover")
 	check(sim.dump()==original,"hover preserves state")
 	var events := sim.act(0,"grenade",center)
 	check(events[0].type=="grenade" and events[0].cell==center,"event order")
-	check(sim.units[0].ap==1 and sim.units[0].grenades==0,"one use, one AP")
+	check(sim.units[0].finished and sim.units[0].ap==0 and sim.units[0].grenades==0,"one use ends the soldier's turn")
 	check(sim.units[1].hp==7 and sim.units[4].hp==4 and sim.units[0].hp==8,"both teams affected once")
 	check(sim.props[Vector2i(10,24)].hp==1,"cover weakened")
 	var saved := sim.dump()
@@ -78,7 +78,11 @@ func player_action():
 	check(not restored.restore(bad) and restored.dump()==saved,"corrupt inventory rejected")
 	var legacy := saved.duplicate(true)
 	legacy.version = 1
-	for u in legacy.units: u.erase("grenades")
+	for u in legacy.units:
+		u.erase("grenades")
+		u.reserve = false
+		u.erase("reactions")
+		u.erase("finished")
 	check(restored.restore(legacy) and restored.units.all(func(u): return u.grenades==0),"legacy save starts empty")
 
 func objects():
@@ -125,7 +129,7 @@ func ai():
 	var choice := Abilities.choose(sim,4)
 	check(choice!=sim.INVALID,"AI perception independent of player fog")
 	var events := sim.ai_step()
-	check(not events.is_empty() and events[0].type=="grenade" and sim.units[4].grenades==0,"AI can spend ability")
+	check(events.any(func(e):return e.type=="grenade") and sim.units[4].grenades==0,"AI can spend ability")
 	check(Abilities.choose(sim,4)==sim.INVALID,"AI cannot spend twice")
 
 func effects():

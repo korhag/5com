@@ -1,5 +1,5 @@
 extends ColorRect
-## Only a 32x32 texture changes when the squad moves. The mist scrolls on
+## Only the mission-sized texture changes when the squad moves. Mist scrolls on
 ## the GPU. Native-resolution markers are composited above this layer.
 var fx := ShaderMaterial.new()
 var data := Image.create(32,32,false,Image.FORMAT_R8)
@@ -17,6 +17,9 @@ func _ready():
 	material = fx
 
 func discover(sim):
+	if data.get_width()!=sim.extent:
+		data = Image.create(sim.extent,sim.extent,false,Image.FORMAT_R8)
+		mask.set_image(data)
 	data.fill(Color.BLACK)
 	for cell in sim.explored:
 		data.set_pixel(cell.x,cell.y,Color(.48,0,0))
@@ -30,5 +33,7 @@ func track(game):
 	var span_x:Vector2 = Vector2(cos(game.angle),-sin(game.angle))*game.zoom*size.aspect()
 	var span_y:Vector2 = Vector2(sin(game.angle),cos(game.angle))*game.zoom*sqrt(.94*.94+1.0)/.94
 	fx.set_shader_parameter("corner",Vector2(game.focus.x,game.focus.z)-(span_x+span_y)*.5)
+	var ray := Vector2(game.weather.strike.x,game.weather.strike.z).normalized()
+	fx.set_shader_parameter("storm",Vector3(ray.dot(span_x.normalized()),ray.dot(span_y.normalized()),game.weather.flash))
 	fx.set_shader_parameter("across",span_x)
 	fx.set_shader_parameter("down",span_y)

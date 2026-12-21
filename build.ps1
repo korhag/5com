@@ -7,7 +7,9 @@ $ErrorActionPreference = 'Stop'
 if ($OutputName -notmatch '^[A-Za-z0-9_-]+$') { throw "Use a simple output filename." }
 $engine = (Get-Command $Godot -CommandType Application).Source
 function Invoke-BreakwaterEngine {
-    & $engine --headless --path $PSScriptRoot @args
+    # Piping stdout makes PowerShell wait for the Windows GUI build of
+    # Godot as well as the console build before reading the exit code.
+    & $engine --headless --path $PSScriptRoot @args | Write-Output
     if ($LASTEXITCODE -ne 0) { throw "Godot command failed ($LASTEXITCODE)" }
 }
 Push-Location -LiteralPath $PSScriptRoot
@@ -48,20 +50,16 @@ try {
         Copy-Item -LiteralPath $installed -Destination $destination
     }
     Invoke-BreakwaterEngine --import
-    foreach ($test in @('sim_test', 'sight_test', 'ability_test', 'mission_test', 'controller_test', 'input_test', 'orders_test', 'release_test', 'notices')) {
+    foreach ($test in @('sim_test', 'sight_test', 'ability_test', 'mission_test', 'exchange_test', 'controller_test', 'input_test', 'orders_test', 'district_test', 'layout_test', 'operations_test', 'workshop_test', 'notices')) {
         Invoke-BreakwaterEngine --script "tests/$test.gd"
     }
     Invoke-BreakwaterEngine --export-release Windows "dist/$OutputName.exe"
     Copy-Item -LiteralPath 'README.md', 'CHANGELOG.md', 'BACKLOG.md', 'audio/CREDITS.txt', 'LICENSES.md', 'fonts/OFL-Barlow.txt', 'fonts/OFL-BarlowCondensed.txt' -Destination dist
     $contents = @("dist/$OutputName.exe", 'dist/README.md', 'dist/CHANGELOG.md', 'dist/BACKLOG.md', 'dist/CREDITS.txt', 'dist/LICENSES.md', 'dist/Godot-Licenses.txt', 'dist/OFL-Barlow.txt', 'dist/OFL-BarlowCondensed.txt')
     Compress-Archive -LiteralPath $contents -DestinationPath "$package-Windows.zip" -CompressionLevel Optimal -Force
-    # Include import settings, source art and offline generators. Godot rebuilds
-    # its own imported cache on the first open of the source package.
-    $source = @(Get-ChildItem -File -LiteralPath . | Where-Object {
-        $_.Extension -in '.gd', '.uid', '.gdshader', '.godot', '.tscn', '.cfg', '.svg', '.import', '.md', '.ps1'
-    } | Select-Object -ExpandProperty FullName)
-    $source += @('bump_version.py', 'actors', 'art', 'audio', 'fonts', 'harbor', 'modeling', 'pieces', 'tests')
-    Compress-Archive -LiteralPath $source -DestinationPath "$package-Source.zip" -CompressionLevel Optimal -Force
+    # Compress-Archive on Windows loses the Linux launcher's executable bit.
+    & python (Join-Path $PSScriptRoot 'package_source.py') "$package-Source.zip"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the source archive. Check that Python 3 is installed.' }
     Get-Item -LiteralPath "$package-Windows.zip","$package-Source.zip"
 } finally {
     Pop-Location

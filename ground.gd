@@ -31,7 +31,7 @@ func show_range(game):
 	var action:String = game.button if hover_action else game.mode
 	var grenade:bool = action=="grenade" and u.grenades>0
 	var move_preview:bool = not hover_action and not game.route.is_empty() and game.prediction.get("ok",false)
-	var radius:float = Sim.Abilities.REACH if grenade else Sim.RANGE
+	var radius:float = game.sim.throw_range if grenade else game.sim.weapon_range
 	var mesh := dashed_ring if move_preview else solid_ring
 	if circle.mesh!=mesh: circle.mesh = mesh
 	if circle.scale.x!=radius: circle.scale = Vector3(radius,1,radius)
@@ -75,11 +75,24 @@ func refresh(game):
 	var two := Color("e7b96c")
 	var colors := [one,one,two]
 	var offsets = [Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT]
-	for z in 32:
-		for x in 32:
-			var c := Vector2i(x,z)
-			if c in sim.exits: rect(tool,Vector2(c),Vector2(.95,.95),Color("d3b36992"),.019)
-			if c not in game.reachable: continue
+	if sim.exchange and sim.search_hint()!=game.INVALID:
+		var center:Vector2i = sim.search_hint()
+		for i in 12:
+			for j in [-6,5]:
+				for offset in [Vector2i(i-6,j),Vector2i(j,i-6)]:
+					rect(tool,Vector2(center+offset),Vector2(.64,.64),Color("e7b96c70"),.015)
+	for exit in sim.exits: rect(tool,Vector2(exit),Vector2(.95,.95),Color("d3b36992"),.019)
+	if sim.exchange and sim.concealed and game.ready_for_orders() and not game.reachable.is_empty():
+		var danger:Dictionary = sim.danger_tiles()
+		for tile in danger:
+			rect(tool,Vector2(tile),Vector2(.96,.96),Color("ff674725"),.026)
+			# The inset dashed perimeter remains distinct from the solid AP line.
+			for d in offsets:
+				if tile+d in danger: continue
+				var extent := Vector2(.66,.064) if d.x==0 else Vector2(.064,.66)
+				rect(tool,Vector2(tile)+Vector2(d)*.414,extent,Color("ff8966e5"),.035)
+	for c in game.reachable:
+		if game.reachable[c]>0:
 			var cost: int = game.reachable[c]
 			var tint: Color = colors[cost]
 			# A tiny center pip preserves the art and the legibility of each tile.
@@ -134,6 +147,28 @@ func _mist_card(luminous: bool) -> QuadMesh:
 	var card := QuadMesh.new()
 	card.material = pigment
 	return card
+
+func muzzle_flash(p:Vector3):
+	if not flash: flash = _mist_card(true)
+	var spark := MeshInstance3D.new()
+	spark.mesh = flash
+	spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var tint := flash.material.duplicate() as StandardMaterial3D
+	spark.material_override = tint
+	spark.position = p
+	effects.add_child(spark)
+	var spill := OmniLight3D.new()
+	spill.light_color = Color("ffaf54")
+	spill.omni_range = 2.55
+	spark.add_child(spill)
+	var fade := func(t:float):
+		spill.light_energy = 3.1*(1.-t)*(1.-t)
+		spark.scale = Vector3.ONE*(.61+.34*t)
+		tint.albedo_color = Color(1.,.84-.5*t,.39-.24*t,1.-t)
+	fade.call(0.)
+	var tween := spark.create_tween()
+	tween.tween_method(fade,0.,1.,.092)
+	tween.tween_callback(spark.queue_free)
 
 func blast(p: Vector3):
 	# Share geometry and texture between effects. Each little cloud gets

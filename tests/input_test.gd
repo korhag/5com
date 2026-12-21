@@ -27,6 +27,7 @@ func redraw():
 
 func launch(settings_path:String):
 	game = preload("res://main.tscn").instantiate()
+	game.sim = game.Sim.new() # The Last Ferry regression fixtures
 	game.settings_path = settings_path
 	root.add_child(game)
 	game.set_process(false)
@@ -37,12 +38,12 @@ func check_inputs():
 	await launch(path)
 	check(not game.visible and game.hud.is_visible_in_tree(),"painted menu covers the 3D world")
 	check(game.version==ProjectSettings.get_setting("application/config/version"),"menu uses the game version")
-	game.update_tag = "v1.0.0"
-	await redraw()
-	check(game.hud.zones.has("view_update") and game.hud.zones.has("later"),"show update choices")
-	click(game.hud.zones.later.get_center())
-	await redraw()
-	check(game.update_tag=="" and not game.hud.zones.has("view_update"),"dismiss update")
+	check(game.find_children("*","HTTPRequest",true,false).is_empty(),"offline title screen")
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	game._input(escape)
+	check(game.screen=="title","Escape leaves the title screen open")
 	click(game.hud.zones.settings.get_center())
 	await redraw()
 	check(game.hud.zones.has("mute") and game.hud.zones.has("music"),"separate sound and music controls")
@@ -104,6 +105,7 @@ func check_inputs():
 	game.update_mouse(game.hud.zones.badge4.get_center())
 	check(game.chosen=="attack" and game.hover==game.sim.units[4].pos,"enemy health bar")
 	game.handle("unit0")
+	game.set_mode("attack")
 	var corner := Vector2i(10,24)
 	game.update_mouse(game.project(game.point(corner)+Vector3.UP*.49))
 	check(game.hover==corner and game.chosen=="attack","pick top of object")
@@ -115,6 +117,8 @@ func check_inputs():
 	game.angle = PI/4
 	game.camera_pose()
 	game.handle("unit0")
+	# Refresh the clickable badges after changing the camera by hand.
+	await redraw()
 	click(game.project(game.point(tile)))
 	check(game.sim.units[0].pos==tile,"click-to-move")
 	print("Input checks: %d, failures: %d" % [count,failures])

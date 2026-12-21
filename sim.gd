@@ -9,6 +9,8 @@ const STRIDE := 5
 const SPRINT := 9
 const RANGE := 8
 const VIEW := 9
+const PATROLS := [[4,5,6],[7,8,9]]
+const CUSTOMS := Vector2i(9,9)
 const DIRECTIONS := [
 	Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT,
 	Vector2i(1,-1), Vector2i(1,1), Vector2i(-1,1), Vector2i(-1,-1)
@@ -18,6 +20,15 @@ const UNSEEN := Vector2i(-2, -2)
 const OPAQUE_TYPES := ["wall", "car"]
 enum Sight { CLEAR, UNCERTAIN, BLOCKED }
 
+var extent := SIZE
+var view_radius := VIEW
+var weapon_range := RANGE
+var throw_range := Abilities.REACH
+var exchange := false
+var structures := {}
+var bay_a := 21
+var bay_b := 25
+var bay_z := 9
 var units: Array = []
 var props: Dictionary = {}
 var visible: Dictionary = {}
@@ -27,7 +38,7 @@ var observed_hp: Dictionary = {}
 var round_no := 1
 var team := 0
 var outcome := ""
-var case_cell := Vector2i(9, 9)
+var case_cell := CUSTOMS
 var carrier := -1
 var crane_cell := Vector2i(20, 13)
 var container_cells: Array = []
@@ -40,53 +51,63 @@ var _sight: Dictionary = {}
 var _occluders: Dictionary = {}
 var _view_offsets: Array[Vector2i] = []
 var _last_contact := INVALID
+var patrol_contacts := [INVALID,INVALID]
+var marks := [-1,-1]
+var alarm := false
 var _crane_round := 0
 
 func _init() -> void:
-	for z in range(-VIEW, VIEW+1):
-		for x in range(-VIEW, VIEW+1):
-			var p := Vector2i(x, z)
-			if p.length_squared() <= VIEW*VIEW:
-				_view_offsets.append(p)
 	reset()
 
 func reset(seed_value: int = 42) -> void:
+	if _view_offsets.is_empty():
+		for z in range(-view_radius,view_radius+1):
+			for x in range(-view_radius,view_radius+1):
+				var p := Vector2i(x,z)
+				if p.length_squared() <= view_radius*view_radius:
+					_view_offsets.append(p)
 	_rng.seed = seed_value
 	team = 0
 	round_no = 1
 	outcome = ""
 	_last_contact = INVALID
+	patrol_contacts = [INVALID,INVALID]
+	marks = [-1,-1]
+	alarm = false
 	_crane_round = 0
 	carrier = -1
-	case_cell = Vector2i(9, 9)
+	case_cell = CUSTOMS
 	exits = []
 	for x in range(23, 27):
 		exits.append(Vector2i(x, 0))
-	container_cells = _bay(21)
+	container_cells = _bay(bay_a)
 	props = {}
 	units = []
 	visible = {}
 	explored = {}
 	observed_hp = {}
 	_build_port()
+	_place_units()
+	Abilities.distribute(self, seed_value)
+	_refresh(true)
+
+func _place_units() -> void:
 	_spawn("Mina", "Scout", 0, 11, 26, 8)
 	_spawn("Arda", "Rifleman", 0, 13, 26, 9)
 	_spawn("Nora", "Medic", 0, 11, 28, 8)
 	_spawn("Cem", "Engineer", 0, 13, 28, 9)
 	_spawn("Rook", "Rifleman", 1, 10, 20, 6)
-	_spawn("Finch", "Scout", 1, 6, 16, 5)
-	_spawn("Ash", "Rifleman", 1, 11, 9, 6)
-	_spawn("Pike", "Medic", 1, 15, 8, 5)
-	_spawn("Sable", "Engineer", 1, 23, 12, 6)
-	_spawn("Gale", "Rifleman", 1, 27, 3, 6)
-	Abilities.distribute(self, seed_value)
-	_refresh(true)
+	_spawn("Finch", "Scout", 1, 11, 19, 5)
+	_spawn("Ash", "Rifleman", 1, 10, 17, 6)
+	_spawn("Pike", "Medic", 1, 18, 7, 5)
+	_spawn("Sable", "Engineer", 1, 20, 7, 6)
+	_spawn("Gale", "Rifleman", 1, 20, 5, 6)
 
 func _spawn(label: String, role: String, side: int, x: int, z: int, health: int) -> void:
 	units.append({
 		"id": units.size(), "name": label, "role": role, "team": side,
 		"pos": Vector2i(x, z), "max_hp": health, "hp": health,
-		"ap": 2 if side == team else 0, "reserve": false, "special_round": 0,
+		"ap": 2 if side == team else 0, "finished": false, "reactions": 0, "special_round": 0,
 	})
 
 func _prop(kind: String, x: int, z: int, axis := "x") -> void:
@@ -152,17 +173,18 @@ func _build_port() -> void:
 		_prop("crate", p.x, p.y)
 
 func _bay(x0: int) -> Array:
+	if crane_cell==INVALID: return []
 	var cells := []
-	for z in [9, 10]:
+	for z in [bay_z, bay_z+1]:
 		for x in range(x0, x0+4):
 			cells.append(Vector2i(x, z))
 	return cells
 
 func _next_bay() -> Array:
-	return _bay(25 if container_cells[0].x == 21 else 21)
+	return _bay(bay_b if container_cells[0].x == bay_a else bay_a)
 
 func _inside(cell: Vector2i) -> bool:
-	return cell.x >= 0 and cell.x < SIZE and cell.y >= 0 and cell.y < SIZE
+	return cell.x >= 0 and cell.x < extent and cell.y >= 0 and cell.y < extent
 
 func _distance(a: Vector2i, b: Vector2i) -> int:
 	var diff := (a - b).abs()
@@ -178,7 +200,7 @@ func _has_prop(cell: Vector2i) -> bool:
 	return props.has(cell) and props[cell].hp > 0
 
 func _solid(cell: Vector2i) -> bool:
-	return _has_prop(cell) or cell in container_cells
+	return cell in structures or _has_prop(cell) or cell in container_cells
 
 func _opaque(cell: Vector2i) -> bool:
 	return _occluders.has(cell)
@@ -193,7 +215,7 @@ func _known_solid(cell: Vector2i) -> bool:
 func _protection(cell: Vector2i, memory := false) -> int:
 	if memory and not explored.has(cell):
 		return -1
-	if cell in container_cells:
+	if cell in structures or cell in container_cells:
 		return 2
 	if not (_known_solid(cell) if memory else _has_prop(cell)):
 		return 0
@@ -245,6 +267,10 @@ func _sight_at(p: Vector2i, memory: bool) -> int:
 	return Sight.BLOCKED if _opaque(p) else Sight.CLEAR
 
 func _trace(from: Vector2i, to: Vector2i, memory: bool) -> int:
+	# Actual sight casts thousands of rays per refresh. It has no unknown
+	# state, so check the cached blockers directly, including corner pairs.
+	if not memory:
+		return Sight.CLEAR if _clear(from,to) else Sight.BLOCKED
 	var state := Sight.CLEAR
 	for offset in _ray(to - from):
 		var step: int
@@ -259,7 +285,12 @@ func _trace(from: Vector2i, to: Vector2i, memory: bool) -> int:
 	return state
 
 func _clear(from: Vector2i, to: Vector2i) -> bool:
-	return _trace(from, to, false) == Sight.CLEAR
+	for offset in _ray(to-from):
+		if offset is Array:
+			if _occluders.has(from+offset[0]) and _occluders.has(from+offset[1]): return false
+		elif _occluders.has(from+offset):
+			return false
+	return true
 
 # Only an immediate solid edge can offer a side opening. Never chain
 # offsets, extend the range, change occupancy or inspect hidden units.
@@ -338,7 +369,7 @@ func _refresh(terrain_changed := false) -> void:
 	visible = {}
 	if terrain_changed:
 		_sight.clear()
-		_occluders.clear()
+		_occluders = structures.duplicate()
 		for p in container_cells:
 			_occluders[p] = true
 		for p in props:
@@ -363,7 +394,7 @@ func _refresh(terrain_changed := false) -> void:
 		if enemy.team!=1 or enemy.hp<=0 or enemy.pos in visible: continue
 		for ally in units:
 			if ally.team!=0 or ally.hp<=0: continue
-			var contact := _attack_from(ally.pos,enemy.pos,false,VIEW)
+			var contact := _attack_from(ally.pos,enemy.pos,false,view_radius)
 			if contact.chance>0:
 				visible[enemy.pos] = true
 				_remember(enemy.pos)
@@ -383,10 +414,19 @@ func _reach(id: int) -> Dictionary:
 	for other in units:
 		if other.hp > 0 and (team == 1 or other.team == 0 or visible.has(other.pos)):
 			occupied[other.pos] = true
+	var field := _walk_field(start,limit,occupied,team==0)
+	var cost := {}
+	for tile in field.steps:
+		var n:int = field.steps[tile]
+		if n>0 and n<=STRIDE*u.ap: cost[tile] = 1 if n<=STRIDE else 2
+	field.cost = cost
+	_frontier[id] = field
+	return field
+
+func _walk_field(start:Vector2i,limit:int,occupied:Dictionary,memory:bool,visible_only:=false) -> Dictionary:
 	var queue := [start]
 	var steps := {start:0}
 	var parents := {}
-	var cost := {}
 	var cursor := 0
 	while cursor < queue.size():
 		var p: Vector2i = queue[cursor]
@@ -396,21 +436,23 @@ func _reach(id: int) -> Dictionary:
 			continue
 		for d in DIRECTIONS:
 			var q: Vector2i = p + d
-			if not _inside(q) or steps.has(q) or occupied.has(q) or _known_solid(q):
+			if not _inside(q) or steps.has(q) or occupied.has(q) or (visible_only and q not in visible):
 				continue
-			if d.x and d.y and (_known_solid(Vector2i(p.x,q.y)) or _known_solid(Vector2i(q.x,p.y))):
-				continue
+			if (_known_solid(q) if memory else _solid(q)): continue
+			if d.x and d.y:
+				var a := Vector2i(p.x,q.y)
+				var b := Vector2i(q.x,p.y)
+				if memory:
+					if _known_solid(a) or _known_solid(b): continue
+				elif _solid(a) or _solid(b): continue
 			steps[q] = n
 			parents[q] = p
 			queue.append(q)
-			if n <= STRIDE * u.ap:
-				cost[q] = 1 if n <= STRIDE else 2
-	_frontier[id] = {"cost":cost, "steps":steps, "parents":parents}
-	return _frontier[id]
+	return {"steps":steps,"parents":parents}
 
 func _active(id: int) -> bool:
 	return (outcome == "" and id >= 0 and id < units.size() and
-			units[id].team == team and units[id].hp > 0)
+			units[id].team == team and units[id].hp > 0 and not units[id].finished)
 
 func _can_act(id: int) -> bool:
 	return _active(id) and units[id].ap > 0
@@ -441,10 +483,12 @@ func sprint_moves(id: int) -> Dictionary:
 			result[cell] = 1
 	return result
 
-func path(id: int, cell: Vector2i) -> Array:
+func path(id: int, cell: Vector2i, _action:="move", _direct:=false) -> Array:
 	if not _can_act(id):
 		return []
-	var parents: Dictionary = _reach(id).parents
+	return _path_to(_reach(id).parents,cell)
+
+func _path_to(parents:Dictionary,cell:Vector2i) -> Array:
 	if not parents.has(cell):
 		return []
 	var result := [cell]
@@ -459,10 +503,18 @@ func _no(reason: String) -> Dictionary:
 func _yes(label: String, cost: int, chance := 0, damage := 0) -> Dictionary:
 	return {"ok":true, "cost":cost, "chance":chance, "damage":damage, "text":label}
 
+# Zero AP after moving still permits a free pickup or extraction. A finishing
+# order closes even those choices. Preview and commit share this distinction.
+func _final_order(u: Dictionary, label: String, chance := 0, damage := 0) -> Dictionary:
+	var info := _yes(label,u.ap,chance,damage)
+	info.ends_turn = true
+	return info
+
 func _in_range(a: Vector2i, b: Vector2i, radius: int) -> bool:
 	return a.distance_squared_to(b) <= radius*radius and _clear(a, b)
 
-func _attack_from(origin: Vector2i, target: Vector2i, memory := false, radius := RANGE, prop := false) -> Dictionary:
+func _attack_from(origin: Vector2i, target: Vector2i, memory := false, radius := -1, prop := false) -> Dictionary:
+	if radius<0: radius = weapon_range
 	var result := {"chance":0, "text":"Out of range", "lean":Vector2i.ZERO, "cover":0, "flanked":false, "target_lean":Vector2i.ZERO}
 	if origin.distance_squared_to(target) > radius*radius:
 		return result
@@ -509,6 +561,29 @@ func forecast(id: int, destination: Vector2i) -> Dictionary:
 func _damage(id: int) -> int:
 	return 3 if units[id].team == 0 else 2
 
+# Only show danger the squad can actually know about. Inspect each step,
+# since the end of a move can be safe even when its path crosses a lane.
+func first_exposure(route:Array) -> Vector2i:
+	for step in range(1,route.size()):
+		var tile:Vector2i = route[step]
+		if tile not in visible: continue
+		for watcher in units:
+			if watcher.team==0 or watcher.reactions==0 or watcher.hp<=0 or watcher.pos not in visible: continue
+			if _attack_from(watcher.pos,tile,true).chance>0: return tile
+	return INVALID
+
+func hostile(a:Dictionary,b:Dictionary) -> bool:
+	return a.team!=b.team
+
+func _step_taken(_u:Dictionary,_previous:Vector2i,_events:Array) -> void:
+	pass
+
+func _overwatch(u:Dictionary) -> Dictionary:
+	var count := 2 if u.id==1 and u.ap==2 else 1
+	var order := _final_order(u,"Double Overwatch" if count==2 else "Overwatch")
+	order.reactions = count
+	return order
+
 func preview(id: int, action: String, cell: Vector2i) -> Dictionary:
 	if not _active(id) or (units[id].ap == 0 and action != "interact"):
 		return _no("No actions available")
@@ -518,6 +593,9 @@ func preview(id: int, action: String, cell: Vector2i) -> Dictionary:
 	var dist := _distance(u.pos, cell)
 	var other := unit_at(cell) if team == 1 or visible.has(cell) else -1
 	match action:
+		"overwatch":
+			if cell!=u.pos: return _no("Choose the soldier's position")
+			return _overwatch(u)
 		"grenade":
 			return Abilities.preview(self,id,cell)
 		"move":
@@ -530,21 +608,21 @@ func preview(id: int, action: String, cell: Vector2i) -> Dictionary:
 		"attack":
 			if team == 0 and not visible.has(cell):
 				return _no("Out of sight")
-			if not _has_prop(cell) and (other < 0 or units[other].team == team):
+			if not _has_prop(cell) and (other < 0 or not hostile(u,units[other])):
 				return _no("Choose an enemy or destructible cover")
-			var result := _attack_from(u.pos, cell, false, RANGE, other < 0)
+			var result := _attack_from(u.pos, cell, false, weapon_range, other < 0)
 			if result.chance == 0:
 				return _no(result.text)
 			var offer: Dictionary
 			if other >= 0:
 				var shield: String = "flanked" if result.flanked else ["exposed", "half cover", "full cover"][result.cover]
-				offer = _yes("%s • %s" % [units[other].name, shield], 1, result.chance, _damage(id))
+				offer = _final_order(u,"%s • %s" % [label_for(units[other]), shield],result.chance,_damage(id))
 				offer.target_lean = result.target_lean
 				offer.cover = result.cover
 				offer.flanked = result.flanked
 			else:
 				var label := "Break" if props[cell].hp == 1 else "Damage"
-				offer = _yes("%s %s" % [label, props[cell].kind], 1, 100, 1)
+				offer = _final_order(u,"%s %s" % [label, props[cell].kind],100,1)
 			offer.lean = result.lean
 			return offer
 		"special":
@@ -558,14 +636,14 @@ func preview(id: int, action: String, cell: Vector2i) -> Dictionary:
 				"Rifleman":
 					if cell != u.pos:
 						return _no("Select self to reserve a reaction")
-					return _yes("Reserve one reaction", u.ap)
+					return _overwatch(u)
 				"Medic":
 					if other < 0 or units[other].team != team or not _in_range(u.pos, cell, 2):
 						return _no("Choose an ally within 2 tiles")
 					var amount := mini(4, units[other].max_hp - units[other].hp)
 					if amount <= 0:
 						return _no("Already at full health")
-					return _yes("Heal %s • +%d HP" % [units[other].name, amount], 1)
+					return _yes("Heal %s • +%d HP" % [label_for(units[other]), amount], 1)
 				"Engineer":
 					if not _has_prop(cell) or not _in_range(u.pos, cell, 4):
 						return _no("Choose destructible cover within 4 tiles")
@@ -597,10 +675,13 @@ func preview(id: int, action: String, cell: Vector2i) -> Dictionary:
 			return _no("Select case, crane or exit")
 	return _no("Unknown action")
 
+func label_for(unit:Dictionary) -> String:
+	return unit.role if unit.team==1 else unit.name
+
 func _event(kind: String, id: int, cell: Vector2i, label: String) -> Dictionary:
 	return {"type":kind, "id":id, "cell":cell, "text":label}
 
-func act(id: int, action: String, cell: Vector2i) -> Array:
+func act(id: int, action: String, cell: Vector2i, direct:=false) -> Array:
 	var info := preview(id, action, cell)
 	if not info.ok:
 		return []
@@ -612,21 +693,28 @@ func act(id: int, action: String, cell: Vector2i) -> Array:
 				return [_event("notice", id, cell, "Crane unavailable • check the destination bay")]
 	var u: Dictionary = units[id]
 	var events := []
+	var moving:bool = action=="move" or (action=="special" and u.role=="Scout")
+	var route := path(id,cell,action,direct) if moving else []
 	u.ap -= info.cost
+	u.finished = info.get("ends_turn",false)
 	if action == "special":
 		u.special_round = round_no
-	if action == "move" or (action == "special" and u.role == "Scout"):
-		# preview() cached the path before the AP were spent.
-		_move(id, cell, events)
+	if moving:
+		_move(id,route.slice(1),events)
 	elif action == "grenade":
 		Abilities.resolve(self,id,cell,info,events)
 	elif action == "attack" and unit_at(cell) >= 0:
 		_attack(id, unit_at(cell), events)
 	elif action == "interact":
 		if cell == case_cell and carrier < 0:
+			if not alarm and not exchange:
+				alarm = true
+				# Report the pickup once. Never follow the unseen carrier.
+				patrol_contacts.fill(cell)
+				events.append(_event("notice",-1,cell,"Case alarm • Both patrols are moving to intercept."))
 			carrier = id
 			case_cell = u.pos
-			events.append(_event("interact", id, cell, "%s recovered the case" % u.name))
+			events.append(_event("interact", id, cell, "%s recovered the case" % label_for(u)))
 		elif cell in exits:
 			outcome = "victory"
 			events.append(_event("interact", id, cell, "Case delivered • ferry departing"))
@@ -638,16 +726,16 @@ func act(id: int, action: String, cell: Vector2i) -> Array:
 		var ally: Dictionary = units[unit_at(cell)]
 		var amount := mini(4, ally.max_hp - ally.hp)
 		ally.hp += amount
-		var heal := _event("special", id, cell, "%s regained %d HP" % [ally.name, amount])
+		var heal := _event("special", id, cell, "%s regained %d HP" % [label_for(ally), amount])
 		heal["heal"] = amount
 		heal["target"] = ally.id
 		events.append(heal)
-	elif action == "special" and u.role == "Rifleman":
-		u.reserve = true
-		events.append(_event("special", id, cell, "%s reserved a reaction" % u.name))
+	elif info.has("reactions"):
+		u.reactions = info.reactions
+		events.append(_event("overwatch",id,cell,"%s • %s" % [label_for(u),info.text]))
 	else:
 		var attack := _event("special" if action == "special" else "attack", id, cell,
-				"%s • %s" % [u.name, info.text])
+				"%s • %s" % [label_for(u), info.text])
 		attack["hit"] = true
 		attack["lean"] = info.get("lean", Vector2i.ZERO)
 		events.append(attack)
@@ -682,31 +770,39 @@ func _attack(id: int, victim_id: int, events: Array, reaction := false) -> void:
 	var hit := _rng.randi_range(1, 100) <= odds
 	var prefix := "Reaction" if reaction else "Attack"
 	var attack := _event("attack", id, victim.pos, "%s • %s %s" % [
-		prefix, u.name, "hit" if hit else "missed"])
+		prefix, label_for(u), "hit" if hit else "missed"])
 	attack["chance"] = odds
 	attack["lean"] = evaluation.lean
 	attack["target_lean"] = evaluation.target_lean
 	attack["hit"] = hit
 	attack["reaction"] = reaction
 	attack["target"] = victim_id
+	# A later step can reveal a guard or take the mover out of view again.
+	# Capture the shot now, before _refresh computes the end of the order.
+	attack["shooter_seen"] = u.team==0 or u.pos in visible
+	attack["target_seen"] = victim.team==0 or victim.pos in visible or reaction and u.team==0
 	events.append(attack)
 	if not hit:
 		return
 	_hurt(victim_id,_damage(id),events)
+	if events.back().type=="down": events.back().seen = attack.target_seen
 
 func _hurt(victim_id:int, amount:int, events:Array) -> void:
 	var victim:Dictionary = units[victim_id]
 	var damage := mini(victim.hp, amount)
 	if damage <= 0: return
 	victim.hp -= damage
-	var impact := _event("hit", victim_id, victim.pos, "%s • −%d HP" % [victim.name, damage])
+	var impact := _event("hit", victim_id, victim.pos, "%s • −%d HP" % [label_for(victim), damage])
 	impact["damage"] = damage
 	events.append(impact)
 	if victim.hp > 0:
 		return
 	victim.ap = 0
-	victim.reserve = false
-	events.append(_event("down", victim_id, victim.pos, "%s is down" % victim.name))
+	victim.reactions = 0
+	for group in PATROLS.size():
+		if victim_id==PATROLS[group][0] or victim_id==marks[group]:
+			marks[group] = -1
+	events.append(_event("down", victim_id, victim.pos, "%s is down" % label_for(victim)))
 	if carrier == victim_id:
 		carrier = -1
 		case_cell = victim.pos
@@ -717,18 +813,16 @@ func _hurt(victim_id:int, amount:int, events:Array) -> void:
 	outcome = "defeat"
 
 func _move_segment(id: int, route: Array, events: Array) -> void:
-	var move := _event("move", id, route.back(), "%s moved" % units[id].name)
+	var move := _event("move", id, route.back(), "%s moved" % label_for(units[id]))
 	move["path"] = route
 	events.append(move)
 
-func _move(id: int, destination: Vector2i, events: Array) -> void:
+func _move(id: int, route: Array, events: Array) -> void:
 	var u: Dictionary = units[id]
-	var parents: Dictionary = _frontier[id].parents
-	var route := []
-	while parents.has(destination):
-		route.push_front(destination)
-		destination = parents[destination]
 	var segment := [u.pos]
+	# One opportunity per watcher per order, even on a long Sprint. The
+	# remaining count persists into a second order by this or another unit.
+	var fired := {}
 	for cell in route:
 		# A route planned into unknown territory may encounter an enemy.
 		# Never overlap units or reveal that position before committing.
@@ -740,18 +834,20 @@ func _move(id: int, destination: Vector2i, events: Array) -> void:
 		u.pos = cell
 		if carrier == id:
 			case_cell = cell
+		_step_taken(u,segment.back(),events)
 		segment.append(cell)
 		if team == 0 and cell != route.back():
 			_observe_passage(cell)
 		for watcher in units:
-			if watcher.team == team or not watcher.reserve or watcher.hp <= 0:
+			if watcher.reactions==0 or watcher.hp <= 0 or watcher.id in fired or not hostile(watcher,u):
 				continue
 			if _attack_from(watcher.pos, cell).chance == 0:
 				continue
 			if segment.size() > 1:
 				_move_segment(id, segment, events)
 				segment = [cell]
-			watcher.reserve = false
+			fired[watcher.id] = true
+			watcher.reactions -= 1
 			_attack(watcher.id, id, events, true)
 			if u.hp <= 0:
 				if team == 0 and cell == route.back():
@@ -766,17 +862,42 @@ func end_turn() -> Array:
 	team = 1 - team
 	if team == 0:
 		round_no += 1
+	else:
+		marks.fill(-1)
 	for u in units:
 		u.ap = 0
 		if u.team == team and u.hp > 0:
 			u.ap = 2
-			u.reserve = false
+			u.finished = false
+			u.reactions = 0
 	_frontier.clear()
 	var label := "Enemy turn" if team else "Round %d • your turn" % round_no
 	return [_event("turn", -1, INVALID, label)]
 
-# The defenders share their last contact but remote guards stay near their
-# post until the case is taken. AI issues the same commands as the player.
+func patrol(id:int) -> int:
+	return 0 if id<7 else 1
+
+func officer(id:int) -> bool:
+	return id==PATROLS[patrol(id)][0]
+
+func known_mark(id:int) -> bool:
+	for group in PATROLS.size():
+		var leader:Dictionary = units[PATROLS[group][0]]
+		if marks[group]==id and leader.hp>0 and leader.pos in visible:
+			return true
+	return false
+
+func _ordered(id:int,slot:int) -> bool:
+	var group := patrol(id)
+	return marks[group]>=0 and PATROLS[group][slot]==id and units[PATROLS[group][0]].hp>0
+
+func _report(id:int,cell:Vector2i):
+	_last_contact = cell # Radio chatter only.
+	patrol_contacts[patrol(id)] = cell
+	if alarm: patrol_contacts.fill(cell)
+
+# Sightings are shared as positions. A squadmate still needs an individual
+# line of fire and must spend their own actions to take a shot.
 func _contact(id: int) -> int:
 	var best_id := -1
 	var best := -1
@@ -791,6 +912,8 @@ func _contact(id: int) -> int:
 			score += 100
 		if target.id == carrier:
 			score += 25
+		if target.id==marks[patrol(id)]:
+			score += 55
 		if target.hp <= _damage(id):
 			score += 20
 		if score > best:
@@ -802,7 +925,7 @@ func _tend(id: int) -> Array:
 	var ally := -1
 	var missing := 0
 	for other in units:
-		if other.team != 1 or other.hp <= 0 or other.max_hp - other.hp <= missing:
+		if other.team != 1 or patrol(other.id)!=patrol(id) or other.hp <= 0 or other.max_hp - other.hp <= missing:
 			continue
 		if preview(id, "special", other.pos).ok:
 			ally = other.id
@@ -811,22 +934,61 @@ func _tend(id: int) -> Array:
 		return act(id, "special", units[ally].pos)
 	return []
 
-func _approach(id: int, goal: Vector2i, contact: bool) -> Array:
+# Terrain distances around obstacles, ignoring the temporary positions of
+# other soldiers. Use the same corner rule as the real movement routes.
+func _distances(goal:Vector2i,limit:int) -> Dictionary:
+	var distances := {goal:0}
+	var queue := [goal]
+	var cursor := 0
+	while cursor<queue.size():
+		var p:Vector2i = queue[cursor]
+		cursor += 1
+		var next:int = distances[p]+1
+		if next>limit: continue
+		for d in DIRECTIONS:
+			var q:Vector2i = p+d
+			if not _inside(q) or distances.has(q) or _solid(q): continue
+			if d.x and d.y and (_solid(Vector2i(q.x,p.y)) or _solid(Vector2i(p.x,q.y))): continue
+			distances[q] = next
+			queue.append(q)
+	return distances
+
+func _approach(id: int, goal: Vector2i, contact: bool, flank:=false) -> Array:
 	var u: Dictionary = units[id]
 	var sprint: bool = u.role == "Scout" and u.special_round != round_no
+	var lead:Vector2i = units[PATROLS[patrol(id)][0]].pos
+	var approach := Vector2(lead-goal).normalized()
 	var budget := SPRINT if sprint else STRIDE
 	var choice: Vector2i = u.pos
 	var best := -10000
 	var steps: Dictionary = _reach(id).steps
+	var squad := []
+	for member in PATROLS[patrol(id)]:
+		if member!=id and units[member].hp>0:
+			squad.append(_distances(units[member].pos,9))
+	var pursuit := {} if contact else _distances(goal,SIZE*2)
 	for p in steps:
 		if steps[p] > budget:
 			continue
-		var dist := _distance(p, goal)
-		var score := -dist * 4
+		var dist:int = pursuit.get(p,_distance(p,goal))
+		var score := -dist * 6
 		if contact:
 			var odds: int = _attack_from(p,goal).chance
 			if odds > 0:
-				score = odds + cover(p, goal)*12 - absi(dist-4)*3
+				score = odds + cover(p, goal)*16 - absi(dist-4)*3
+				if flank:
+					# Seek a crossing angle relative to the officer, especially
+					# a side that leaves the marked target's cover behind.
+					score += roundi(absf(approach.cross(Vector2(p-goal).normalized()))*42)
+					if cover(goal,p)<cover(goal,lead): score += 24
+		else:
+			score += cover(p,goal)*2
+		for nearby in squad:
+			var gap:int = nearby.get(p,10)
+			# Prefer separate cover within a few steps. Permit a temporary
+			# split at a door, especially when advancing on a distant goal.
+			if gap==1: score -= 6
+			elif gap>3: score -= (gap-3)*(5 if contact else 2)
 		if score > best:
 			best = score
 			choice = p
@@ -838,40 +1000,42 @@ func _think(id: int) -> Array:
 	var u: Dictionary = units[id]
 	var contact := _contact(id)
 	if contact != -1:
-		_last_contact = units[contact].pos
+		_report(id,units[contact].pos)
+	var goal:Vector2i = patrol_contacts[patrol(id)]
+	var flank := _ordered(id,1)
+	var guard := _ordered(id,2)
 	if u.role == "Medic" and u.special_round != round_no:
 		var healing := _tend(id)
 		if not healing.is_empty():
 			return healing
-	var alerted: bool = _last_contact != INVALID and (
-			carrier != -1 or _distance(u.pos, _last_contact) <= VIEW + 3)
-	if not alerted:
+	if goal==INVALID:
 		return []
 	if contact != -1 and u.grenades > 0:
 		var chosen:Vector2i = Abilities.choose(self,id)
 		if chosen != INVALID:
 			return act(id,"grenade",chosen)
-	var chance: int = _attack_from(u.pos, _last_contact).chance if contact != -1 else 0
+	# Hold one lane while the other soldier changes angle. Do not give up
+	# a finishing shot or strand the guard far behind its officer.
+	if guard and _distance(u.pos,units[PATROLS[patrol(id)][0]].pos)<=4 and _distance(u.pos,goal)<=RANGE:
+		if contact<0 or units[contact].hp>_damage(id):
+			return act(id,"overwatch",u.pos)
+	var chance: int = _attack_from(u.pos, goal).chance if contact != -1 else 0
 	if chance > 0:
-		if u.ap == 2 and chance < 65:
-			if u.role == "Engineer" and u.special_round != round_no:
+		if u.ap == 2 and (chance < 65 or flank):
+			if not flank and u.role == "Engineer" and u.special_round != round_no:
 				for d in DIRECTIONS.slice(0, 4):
-					var p: Vector2i = _last_contact + d
+					var p: Vector2i = goal + d
 					if _has_prop(p) and preview(id, "special", p).ok:
 						return act(id, "special", p)
-			var reposition := _approach(id, _last_contact, true)
+			var reposition := _approach(id, goal, true,flank)
 			if not reposition.is_empty():
 				return reposition
-		if u.role == "Rifleman" and u.ap == 1 and chance < 55:
-			return act(id, "special", u.pos)
-		return act(id, "attack", _last_contact)
-	if u.pos != _last_contact:
-		var advance := _approach(id, _last_contact, contact != -1)
+		return act(id, "attack", goal)
+	if u.pos != goal and (u.ap>1 or _distance(u.pos,goal)>STRIDE):
+		var advance := _approach(id, goal, contact != -1,flank)
 		if not advance.is_empty():
 			return advance
-	if u.role == "Rifleman":
-		return act(id, "special", u.pos)
-	return []
+	return act(id,"overwatch",u.pos)
 
 func ai_step() -> Array:
 	if team != 1 or outcome != "":
@@ -879,16 +1043,28 @@ func ai_step() -> Array:
 	for u in units:
 		if not _can_act(u.id):
 			continue
+		var callout := {}
+		if officer(u.id) and u.ap==2:
+			var spotted := _contact(u.id)
+			if spotted>=0:
+				marks[patrol(u.id)] = spotted
+				_report(u.id,units[spotted].pos)
+				if u.pos in visible:
+					callout = _event("order",u.id,u.pos,"%s marks %s • Flank ordered" % [label_for(u),label_for(units[spotted])])
+					callout.target = spotted
 		var events := _think(u.id)
 		if events.is_empty():
 			u.ap = 0
 			continue
+		if not callout.is_empty(): events.push_front(callout)
 		return events
 	return end_turn()
 
 func dump() -> Dictionary:
 	return {
-		"version":2, "units":units.duplicate(true), "props":props.duplicate(true),
+		"version":5, "units":units.duplicate(true), "props":props.duplicate(true),
+		"alarm":alarm, "patrol_contacts":patrol_contacts.duplicate(),
+		"marks":marks.duplicate(),
 		"observed_hp":observed_hp.duplicate(),
 		"explored":explored.duplicate(), "round_no":round_no, "team":team,
 		"outcome":outcome, "case_cell":case_cell, "carrier":carrier,
@@ -898,8 +1074,17 @@ func dump() -> Dictionary:
 
 func _valid_snapshot(data: Dictionary) -> bool:
 	# Reject incomplete checkpoints before touching the running battle.
-	if data.get("version") not in [1,2] or not data.get("units") is Array or data.units.size() != 10:
+	var formats := [6,7] if exchange else [1,2,3,4,5]
+	if data.get("version") not in formats or not data.get("units") is Array or data.units.size() != units.size():
 		return false
+	if data.version>=5:
+		if not data.get("alarm") is bool or not data.get("patrol_contacts") is Array or data.patrol_contacts.size()!=2: return false
+		for contact in data.patrol_contacts:
+			if not contact is Vector2i or (contact!=INVALID and not _inside(contact)): return false
+		if data.has("marks"):
+			if not data.marks is Array or data.marks.size()!=2: return false
+			for index in data.marks:
+				if not index is int or index < -1 or index>3: return false
 	if not data.get("props") is Dictionary or not data.get("explored") is Dictionary:
 		return false
 	# Checkpoints from before terrain memory only know currently visible HP.
@@ -910,7 +1095,7 @@ func _valid_snapshot(data: Dictionary) -> bool:
 			var hp = data.observed_hp[p]
 			if not props.has(p) or not hp is int or hp < 0 or hp > props[p].max_hp:
 				return false
-	if data.get("container_cells") != _bay(21) and data.get("container_cells") != _bay(25):
+	if data.get("container_cells") != _bay(bay_a) and data.get("container_cells") != _bay(bay_b):
 		return false
 	for key in ["round_no", "team", "carrier", "crane_round", "rng"]:
 		if not data.get(key) is int:
@@ -926,15 +1111,23 @@ func _valid_snapshot(data: Dictionary) -> bool:
 		if not u is Dictionary:
 			return false
 		for key in ["id", "team", "role", "name", "max_hp"]:
+			if key=="name" and exchange and data.version==6 and id>=4 and u.get(key) is String: continue
 			if u.get(key) != units[id][key]:
 				return false
-		if not u.get("pos") is Vector2i or not _inside(u.pos) or not u.get("reserve") is bool:
+		if not u.get("pos") is Vector2i or not _inside(u.pos):
+			return false
+		if data.version<4:
+			if not u.get("reserve") is bool: return false
+		elif not u.get("reactions") is int or u.reactions not in [0,1,2] or (u.reactions==2 and id!=1):
 			return false
 		if not u.get("hp") is int or u.hp < 0 or u.hp > u.max_hp:
 			return false
 		if not u.get("special_round") is int or u.get("ap") not in [0,1,2]:
 			return false
-		if data.version == 2 and (not u.get("grenades") is int or u.grenades not in [0,1]):
+		if data.version >= 3 and (not u.get("finished") is bool or (u.finished and u.ap != 0)):
+			return false
+		if data.version>=4 and u.reactions>0 and (not u.finished or u.hp<=0): return false
+		if data.version >= 2 and (not u.get("grenades") is int or u.grenades not in [0,1]):
 			return false
 	if data.props.size() != props.size():
 		return false
@@ -953,6 +1146,11 @@ func restore(data: Dictionary) -> bool:
 	if not _valid_snapshot(data):
 		return false
 	units = data.units.duplicate(true)
+	if data.version < 4:
+		for u in units:
+			if data.version < 3: u.finished = u.reserve
+			u.reactions = int(u.reserve)
+			u.erase("reserve")
 	if data.version == 1:
 		for u in units: u.grenades = 0
 	props = data.props.duplicate(true)
@@ -966,6 +1164,14 @@ func restore(data: Dictionary) -> bool:
 	container_cells = data.container_cells.duplicate()
 	_crane_round = data.crane_round
 	_last_contact = data.last_contact
+	marks = data.get("marks",[-1,-1]).duplicate()
+	if data.version>=5:
+		alarm = data.alarm
+		patrol_contacts = data.patrol_contacts.duplicate()
+	else:
+		alarm = carrier!=-1 or case_cell!=CUSTOMS
+		var reported := _last_contact if _last_contact!=INVALID else CUSTOMS
+		patrol_contacts = [reported,reported] if alarm else [INVALID,INVALID]
 	_rng.state = data.rng
 	_refresh(true)
 	return true

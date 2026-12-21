@@ -42,7 +42,7 @@ varying float height;
 varying vec2 street;
 void vertex() {
 	height = VERTEX.y;
-	street = ((MODEL_MATRIX*vec4(VERTEX,1.)).xz+4.)*.025;
+	street = ((MODEL_MATRIX*vec4(VERTEX,1.)).xz+4.)* (6.0 / float(textureSize(lamps, 0).x));
 }
 void fragment() {
 	vec2 coord = UV;
@@ -63,7 +63,10 @@ void fragment() {
 	pigment *= mix(1.,brush,abrasion) * mix(.63,1.,damp);
 	pigment *= vec3(1.,.975,.957) + vec3(-.024,.005,.028)*(1.-damp);
 	ALBEDO = pigment;
-	EMISSION = texture(lamps,street).r*vec3(1.,.49,.14)*(.018+pigment*.53);
+	// A cool grazed edge separates dark vehicles from the road.
+	float edge = 1.-max(dot(NORMAL,VIEW),.0);
+	EMISSION = texture(lamps,street).r*vec3(1.,.52,.18)*(.025+pigment*.57);
+	EMISSION += vec3(.024,.054,.088)*edge*edge*(.48+damp)+vec3(.008,.014,.022)*damp;
 	ROUGHNESS = clamp(.88-gloss+.09*grain,.35,.99);
 	SPECULAR = .13+gloss;
 }

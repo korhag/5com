@@ -50,7 +50,7 @@ func _doorway():
 	check(s.dump()==before and projected[4].chance==offer.chance, "preview agrees with direct order")
 	var events := s.act(0,"attack",target)
 	check(events[0].lean==Vector2i.RIGHT and events[0].chance==offer.chance, "animated offset and committed odds")
-	check(s.units[0].pos==start and s.units[0].ap==1, "lean preserves occupancy and costs no extra AP")
+	check(s.units[0].pos==start and not s.can_order(0), "lean preserves occupancy and ends the shooter's turn")
 	s.props[Vector2i(9,14)] = s.props[Vector2i(8,13)].duplicate()
 	s._refresh(true)
 	check(target not in s.visible, "blocked side closes the opening")
@@ -69,6 +69,8 @@ func _edges():
 		var gap: Vector2i = origin+front+side
 		s.act(0,"attack",gap)
 		check(target not in s.visible, "damaged segment still blocks vision")
+		s.end_turn()
+		s.end_turn()
 		s.act(0,"attack",gap)
 		check(target in s.visible and s._viewpoint(origin,target)==origin+side, "clearing an edge opens vision")
 		s._prop("window",origin.x+front.x,origin.y+front.y)
@@ -99,11 +101,11 @@ func _reaction():
 	s._prop("wall",11,10)
 	s._prop("wall",10,10)
 	s._refresh(true)
-	s.units[0].reserve = true
+	s.units[0].reactions = 1
 	s.end_turn()
 	var events := s.act(4,"move",target+Vector2i.DOWN)
 	var reactions := events.filter(func(e):return e.get("reaction",false))
-	check(reactions.size()==1 and reactions[0].lean==Vector2i.RIGHT and not s.units[0].reserve,"reserve through opening")
+	check(reactions.size()==1 and reactions[0].lean==Vector2i.RIGHT and s.units[0].reactions==0,"reserve through opening")
 	s.units[0].pos = target
 	s.units[4].pos = origin
 	s._refresh()
@@ -194,10 +196,10 @@ func _return_fire():
 		s.props[gap].hp=0
 		s._refresh(true)
 		check(target in s.visible,"destroyed segment restores return fire")
-		s.units[0].reserve=true
+		s.units[0].reactions=1
 		s.end_turn()
 		var events := s.act(4,"move",target-front)
 		check(events.any(func(e):return e.get("reaction",false))==false,"moving behind the wall removes the contact")
-		s.units[0].reserve=true
+		s.units[0].reactions=1
 		events = s.act(4,"move",target)
 		check(events.any(func(e):return e.get("reaction",false) and e.get("target_lean")==side),"reaction on return to opening")

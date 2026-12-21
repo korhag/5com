@@ -11,6 +11,12 @@ const BREAKABLES := [
 	[Vector2i(22,13), Vector2i(24,12), Vector2i(27,14)]
 ]
 
+const EXCHANGE_PROPS := [
+	[Vector2i(25,22),Vector2i(30,24),Vector2i(32,28)],
+	[Vector2i(43,41),Vector2i(44,39),Vector2i(46,42)],
+	[Vector2i(58,32),Vector2i(63,31),Vector2i(68,28)]
+]
+
 var elapsed := 0.0
 var seconds := 600.0
 var fps := 0.0
@@ -28,7 +34,7 @@ var _phase := -1
 var _ai_time := 0.0
 var _ai_steps := 0
 var _bursts := 0
-var _ai := Sim.new()
+var _ai = Sim.new()
 
 func start(game, duration: float) -> void:
 	elapsed = 0.0
@@ -45,7 +51,7 @@ func start(game, duration: float) -> void:
 	_ai_steps = 0
 	_bursts = 0
 	_ai_time = 0.0
-	_ai.reset()
+	_ai = preload("res://exchange.gd").new() if game.sim.exchange else Sim.new()
 	for node in game.crew:
 		node.visible = true
 	_start_us = Time.get_ticks_usec()
@@ -88,11 +94,13 @@ func _stage(game, t: float) -> void:
 	# The widest framing coincides with active debris and animated soldiers.
 	var orbit := t * TAU / 18.0
 	game.focus = Vector3(15.0 - 6.0 * sin(orbit), 0, 15.0 + 6.0 * cos(orbit))
+	if game.sim.exchange:
+		game.focus = Vector3(47.-20.*sin(orbit),0,33.+11.*cos(orbit*2.))
 	game.zoom = 27.0 + 11.0 * cos(orbit * 2.0)
 	game.angle = PI * 0.25 + orbit
 	var shuttle := 0.5 - 0.5 * cos(orbit * 2.0)
-	game.freight.position = Vector3(22.5 + 4.0 * smoothstep(.25,.75,shuttle),
-			1.5 * sin(PI * shuttle), 9.5)
+	game.freight.position = Vector3(game.sim.bay_a+1.5+4.0*smoothstep(.25,.75,shuttle),
+			1.5 * sin(PI * shuttle),game.sim.bay_z+.5)
 	game.kit.lift(game.freight)
 	for u in game.sim.units:
 		var body: Node3D = game.crew[u.id]
@@ -107,7 +115,8 @@ func _stage(game, t: float) -> void:
 	var stage := floori(t * 2.0)
 	if stage != _phase:
 		_phase = stage
-		var group: Array = BREAKABLES[floori(t / 2.0) % BREAKABLES.size()]
+		var sets := EXCHANGE_PROPS if game.sim.exchange else BREAKABLES
+		var group:Array = sets[floori(t / 2.0) % sets.size()]
 		for cell in group:
 			var prop: Dictionary = game.sim.props[cell]
 			prop.hp = [prop.max_hp, 1, 0, prop.max_hp][stage % 4]
@@ -116,7 +125,7 @@ func _stage(game, t: float) -> void:
 				_bursts += 1
 		game.sync_props()
 	# Keep a separate seeded encounter running to include genuine decision
-	# and pathfinding cost without removing any of the ten rendered actors.
+	# and pathfinding cost without removing any of the rendered actors.
 	if t >= _ai_time:
 		_ai_time = t + 0.25
 		if _ai.outcome != "":
@@ -164,4 +173,4 @@ func _finish(game) -> void:
 		push_warning("Could not write " + FILE)
 	game.screen = "results"
 	if game.auto_quit:
-		game.get_tree().quit()
+		game.finish_game()

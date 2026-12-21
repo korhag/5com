@@ -11,6 +11,7 @@ func _initialize():
 func _run():
 	captures = "--pictures" in OS.get_cmdline_user_args() and DisplayServer.get_name()!="headless"
 	game = preload("res://main.tscn").instantiate()
+	game.sim = game.Sim.new() # The Last Ferry regression fixtures
 	game.save_path = "user://test_ferry_%d.dat" % Time.get_ticks_usec()
 	root.add_child(game)
 	game.set_process(false)

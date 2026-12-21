@@ -8,6 +8,7 @@ uniform sampler2D wear : filter_linear_mipmap, repeat_enable;
 uniform sampler2D lamps : filter_linear, repeat_disable;
 uniform bool has_paint = false;
 uniform int area = 0;
+uniform float lightning = 0.;
 varying vec2 planar;
 varying vec2 panel;
 varying vec3 position;
@@ -91,13 +92,18 @@ void fragment() {
 		value *= .78+.29*smoothstep(.12,.51,stain);
 	}
 	vec3 wash = base * modulate * value;
-	if (area==1 || area==2) {
-		vec2 location = (position.xz+4.0)*.025;
+	if (area<=2) {
+		vec2 location = (position.xz+4.0)* (6.0 / float(textureSize(lamps, 0).x));
 		float sodium = texture(lamps,location).r;
 		// Break up the reflection of each lantern in the wet street.
-		float ripple = texture(wear,position.xz*vec2(.14,.9)).r;
-		float glint = smoothstep(.54,.86,ripple*.75 + .25*stain);
-		EMISSION = vec3(1.,.49,.135) * sodium * (.098 + .52*wash + glint*.27);
+		vec2 streak = position.xz*vec2(.21,1.78);
+		float ripple = texture(wear,streak+vec2(.012,.074)*TIME).r;
+		float pool = 1.-smoothstep(.31,.54,stain);
+		float glint = smoothstep(.48,.83,ripple)*(.31+.69*pool);
+		// Leave islands of amber on cobbles and tarmac, with cooler wet seams.
+		EMISSION = vec3(1.,.57,.23)*sodium*(.18+.49*wash+glint*.73);
+		EMISSION += vec3(.039,.083,.146)*pool*(.14+glint*.84);
+		EMISSION += vec3(.46,.68,.97)*lightning*glint*(.21+.57*pool);
 	}
 	ALBEDO = clamp(wash,vec3(.019),vec3(.91));
 	ROUGHNESS = .94;

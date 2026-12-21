@@ -38,7 +38,16 @@ var _bulbs: MeshInstance3D
 var _light_material := StandardMaterial3D.new()
 
 
-func build() -> void:
+var buildings := []
+var district := false
+
+var board_width := 32
+var roofs := {}
+
+func build(large:=false,sim=null) -> void:
+	district = large
+	board_width = sim.extent if sim else 32
+	preload("res://harbor/lamps.gd").configure(large,sim)
 	_rng.seed = 13247
 	_mat.vertex_color_use_as_albedo = true
 	_mat.vertex_color_is_srgb = true
@@ -68,18 +77,23 @@ func build() -> void:
 	_shade_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_shade_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	var shadows := Batch.new()
-	_quay()
-	_roads()
-	_office()
-	_dock()
-	_town(shadows)
-	_ships(shadows)
-	_weathering(shadows)
-	_storm_barriers(shadows)
-	_aftermath(shadows)
+	if district and not sim.layout.is_empty():
+		_generated(sim,shadows)
+	elif district:
+		_district(shadows)
+	else:
+		_quay()
+		_roads()
+		_office()
+		_dock()
+		_town(shadows)
+		_ships(shadows)
+		_weathering(shadows)
+		_storm_barriers(shadows)
+		_aftermath(shadows)
 	preload("res://harbor/lamps.gd").install(self,_lights,shadows,_mat)
 	_water()
-	shadows.finish(self, "Contact shadows and rainwater", _shade_mat).cast_shadow = 0
+	if not shadows.points.is_empty(): shadows.finish(self, "Contact shadows and rainwater", _shade_mat).cast_shadow = 0
 	_light_material.vertex_color_use_as_albedo = true
 	_light_material.vertex_color_is_srgb = true
 	_light_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -88,11 +102,113 @@ func build() -> void:
 	set_quality(_quality)
 
 
+func _ferry(shadows:Batch,offset:float) -> void:
+	# Move the gangway, boats, deck lamps and their contact patches as one.
+	var start := get_child_count()
+	_dock()
+	_ships(shadows)
+	for i in range(start,get_child_count()): get_child(i).position.x += offset
+	for batch in [_lights,shadows]:
+		for j in batch.points.size(): batch.points[j].x += offset
+		batch.place()
+
+func _district(shadows:Batch) -> void:
+	_ferry(shadows,51.)
+	var paving := Batch.new()
+	var asphalt := Batch.new()
+	var street := Batch.new()
+	var trim := Batch.new()
+	street.block(47.5,-.39,47.5,96,.69,96,GRANITE)
+	for z in 6:
+		for x in 6:
+			_pave(paving,7.5+16*x,7.5+16*z,16,16,14,14,-.033,_tone(COBBLE,.084))
+	for axis in 2:
+		var roads:Array = preload("res://layout.gd").STREETS[axis]
+		for pos in roads:
+			for m in [asphalt,trim]:
+				m.place(47.5 if axis==0 else pos,0,pos if axis==0 else 47.5,axis*PI*.5)
+			asphalt.tile(0,0,96,4.1,-.028+axis*.001,TAR)
+			for j in range(-47,48):
+				var crossing := (j+47.5) if axis==0 else (47.5-j)
+				var join := false
+				for lane in preload("res://layout.gd").STREETS[1-axis]:
+					if absf(lane-crossing)<2.5: join = true
+				if join: continue
+				if j%3==0: trim.tile(j,0,1.24,.061,-.018,PAINT)
+				for side in [-1,1]:
+					trim.tile(j,side*2.01,.98,.12,-.015,_tone(STONE,.09))
+					trim.tile(j,side*1.79,.99,.038,-.02,OCHRE)
+				if j%7==0: trim.tile(j,-1.62,.48,.24,-.012,IRON)
+	trim.place()
+	_pave(paving,48,44.5,13,12,13,12,-.011,STONE)
+	for x in [43,53]:
+		trim.tile(x,44.5,.11,10,-.005,TEAL)
+	for x in [60.5,64.5]:
+		for side in [-1,1]: trim.tile(x,27.5+side,4,.084,-.007,OCHRE)
+	for i in range(0,96,2):
+		trim.tile(i+.5,-.41,1.94,.18,-.012,STONE)
+		if i%6==0 and i!=54:
+			street.drum(i,.11,-.4,.12,.09,.28,IRON)
+			street.drum(i,.25,-.4,.14,.14,.06,OCHRE)
+	for i in 11:
+		trim.tile(73.6+i*.38,1.27,.18,1.15,-.006,BONE)
+	for b in preload("res://exchange.gd").BLOCKS:
+		_warehouse(b,shadows)
+	for i in 115:
+		var x := _rng.randf_range(1,95)
+		var z := _rng.randf_range(2,94)
+		shadows.place(x,0,z)
+		shadows.drum(0,-.007,0,_rng.randf_range(.3,1.6),.42,.001,Color(.06,.11,.15,.24),11,.5)
+		for j in 3:
+			trim.tile(x+_rng.randf(),z+_rng.randf(),.14,.09,-.004,_tone(STONE,.18))
+	shadows.place()
+	street.finish(self,"Seawall and bollards",_limestone)
+	paving.finish(self,"Market and meeting hall",_paving).cast_shadow = 0
+	asphalt.finish(self,"Haul roads",_asphalt).cast_shadow = 0
+	trim.finish(self,"Crossings and loading bays",_mat).cast_shadow = 0
+
+func _warehouse(b:Array,shadows:Batch) -> void:
+	var m := Batch.new()
+	var w:float = b[2]
+	var d:float = b[3]
+	var x:float = b[0]+w*.5-.5
+	var z:float = b[1]+d*.5-.5
+	var h := _rng.randf_range(1.72,2.56)
+	var color:Color = [RED,TEAL,GRANITE,TILE,STONE][_rng.randi_range(0,4)]
+	shadows.place(x,0,z)
+	shadows.tile(.28,.28,w+.68,d+.68,-.006,Color(.04,.06,.09,.48))
+	m.place(x,0,z)
+	m.block(0,h*.5,0,w,h,d,color)
+	m.block(0,.11,0,w+.015,.28,d+.015,IRON)
+	m.block(0,h,0,w+.1,.12,d+.1,STONE)
+	m.block(0,h+.063,0,w-.19,.04,d-.19,NAVY)
+	for i in range(1,int(w*2)):
+		m.block(i*.5-w*.5,h+.086,0,.035,.03,d-.22,GRANITE)
+	for i in range(1,int(w),4):
+		m.block(i-w*.5,h+.18,.3,1.03,.28,1.32,TEAL)
+		m.drum(i-w*.5,h+.34,.3,.41,.41,.06,IRON,12)
+	for k in 4:
+		var length := d if k%2 else w
+		var face := -(w if k%2 else d)*.5-.026
+		m.place(x,0,z,k*PI*.5)
+		for j in range(1,int(length),2):
+			var at := j-length*.5
+			m.block(at,1.18,face,1.35,.77,.069,IRON)
+			m.block(at,1.2,face-.05,1.23,.62,.023,GLASS if j%3 else OCHRE)
+			m.block(at,1.2,face-.075,.071,.67,.03,BONE)
+			m.block(at,.82,face-.064,1.46,.085,.11,STONE)
+			m.block(at-.91,h*.5,face,.131,h,.09,color.darkened(.25))
+	buildings.append(m.finish(self,"Bonded warehouse",_limestone))
+
 func _finish_for(area: int) -> ShaderMaterial:
 	var mat: ShaderMaterial = _paving.duplicate()
 	mat.set_shader_parameter("area",area)
 	return mat
 
+
+func lightning(strength:float) -> void:
+	for material in [_paving,_asphalt,_limestone,_marine,_sea]:
+		material.set_shader_parameter("lightning",strength)
 
 func set_roof(show_roof: bool) -> void:
 	if _roof:
@@ -806,6 +922,7 @@ func _ships(shadows: Batch) -> void:
 		m.beam(Vector3(1.62,-.19,0),Vector3(1.67,.44,.09),.022,.024,IRON)
 		m.block(1.54,.36,.08,.24,.137,.027,paint)
 		var boat := m.finish(self,"Fishing trawler",_marine)
+		if district and at.z>0: at = Vector3(-33+i*6,0,-4)
 		boat.position = at
 		boat.rotation.y = [1.42,1.7,0.8,1.53,0.21][i]
 		shadows.place(at.x+0.19,-0.59,at.z+0.11,boat.rotation.y)
@@ -815,7 +932,7 @@ func _ships(shadows: Batch) -> void:
 	for i in 13:
 		var x := _rng.randf_range(-10.0,48.0)
 		var z := _rng.randf_range(-12,-7.0)
-		if i>6:
+		if i>6 and not district:
 			x = _rng.randf_range(38,45)
 			z = _rng.randf_range(-6,36)
 		m.drum(x,-0.51,z,0.22,0.175,0.31,RED)
@@ -993,8 +1110,9 @@ func _water() -> void:
 	var image := noise.get_seamless_image(128,128)
 	image.generate_mipmaps()
 	_sea.set_shader_parameter("swell",ImageTexture.create_from_image(image))
+	_sea.set_shader_parameter("width",float(board_width))
 	var m := Batch.new()
-	m.tile(16,16,240,240,-0.61,Color.WHITE)
+	m.tile(board_width*.5,board_width*.5,board_width+210,board_width+210,-0.61,Color.WHITE)
 	m.finish(self,"Harbor water",_sea).cast_shadow = 0
 
 
@@ -1110,3 +1228,95 @@ func _aftermath(shadow: Batch) -> void:
 		_wash(shadow,i,31.57,1.28,.72,.24)
 	m.finish(self,"Last departures",_marine)
 	rubble.finish(self,"Broken masonry",_mat).cast_shadow = 0
+
+func _generated(sim,shadows:Batch):
+	var a:Dictionary = sim.layout
+	var b:Dictionary = sim.board
+	var n:int = sim.extent
+	_rng.seed = a.seed
+	if a.mission=="case" and a.exit_kind=="ferry": _ferry(shadows,a.exit.x-23.)
+	var paving := Batch.new()
+	var asphalt := Batch.new()
+	var trim := Batch.new()
+	var indoor:bool = a.setting=="indoor"
+	if indoor:
+		# A concrete apron and structural piers enclose the cutaway floor.
+		# Keep all mesh outside the playable perimeter.
+		var half := (n-1)*.5
+		for side in 4:
+			trim.place(half,0,half,side*PI*.5)
+			trim.block(0,-.24,-n*.5-6,n+24,.33,12,NAVY)
+			trim.block(0,.31,-n*.5-.22,n,.7,.39,GRANITE)
+			trim.block(0,.68,-n*.5-.22,n,.065,.41,TEAL)
+			for j in range(1,n,4):
+				trim.block(j-half,.58,-n*.5-.24,.32,1.25,.39,IRON)
+				trim.block(j-half,.86,-n*.5-.24,.33,.13,.41,OCHRE)
+		trim.place()
+	# One draw per surface. Deliberately leave gaps for the sea.
+	for z in n:
+		for x in n:
+			var p := Vector2i(x,z)
+			var surface:String = a.terrain.get(p,"paving")
+			if surface=="water": continue
+			if surface=="road" or surface=="parking":
+				asphalt.tile(x,z,1,1,-.028,_tone(TAR,.049))
+				for d in [Vector2i.UP,Vector2i.LEFT,Vector2i.DOWN,Vector2i.RIGHT]:
+					if a.terrain.get(p+d)==surface: continue
+					var edge:Vector2 = Vector2(p)+Vector2(d)*.433
+					trim.tile(edge.x,edge.y,.043 if d.x else .98,.043 if d.y else .98,-.019,OCHRE if surface=="road" else BONE)
+				if surface=="road":
+					for d in [Vector2i.UP,Vector2i.LEFT]:
+						var width:int = a.get("settings",{}).get("street",3)
+						if a.terrain.get(p+d*(width/2+1))=="road" or a.terrain.get(p-d*(width/2))!="road": continue
+						if a.terrain.get(p+d*(width/2))!="road" or (x if d.y else z)%3!=0: continue
+						var c := Vector2(p)+Vector2(d)*(.5 if width%2==0 else 0.)
+						trim.tile(c.x,c.y,1.16 if d.y else .056,1.16 if d.x else .056,-.015,PAINT)
+			else:
+				var inside:bool = indoor or p in b.covered
+				if indoor and not p in b.rooms: inside = false
+				paving.tile(x,z,.994,.994,-.029,_tone(STONE if inside else COBBLE,.068))
+				if inside and p in b.doors: trim.tile(x,z,.88,.88,-.019,TEAL)
+				if not inside and not indoor and _rng.randf()<.013:
+					shadows.place(x,0,z)
+					shadows.drum(0,-.007,0,1.08,.37,.001,Color(.06,.11,.15,.22),11,.5)
+	for id in a.objects:
+		var o:Dictionary = a.objects[id]
+		if o.kind=="block": _warehouse([o.p.x,o.p.y,o.span.x,o.span.y],shadows)
+		if o.kind!="room": continue
+		var center := Vector2(o.p)+(Vector2(o.span)-Vector2.ONE)*.5
+		var roof := Batch.new()
+		roof.place(center.x,0,center.y)
+		roof.block(0,1.66,0,o.span.x,.13,o.span.y,NAVY)
+		for i in o.span.x: roof.block(i-o.span.x*.5+.5,1.74,0,.032,.05,o.span.y,TEAL)
+		roofs[id] = roof.finish(self,"Warehouse roof",_terracotta)
+		_lights.place(center.x,0,center.y)
+		_lights.tile(0,0,1.2,.09,-.013,PAINT)
+	for p in sim.container_cells:
+		for off in [0,4]:
+			trim.tile(p.x+off,p.y+(-.46 if p.y==sim.bay_z else .46),.98,.074,-.014,OCHRE)
+	for p in sim.exits:
+		trim.tile(p.x,p.y,.94,.94,-.017,TEAL)
+		for i in 3: trim.tile(p.x-.34+i*.34,p.y,.11,.72,-.012,PAINT)
+	if a.mission=="case" and a.exit_kind!="ferry":
+		# Track the boarding zone, without putting solids on playable tiles.
+		var x:float = a.exit.x+1.5
+		var z:float = a.exit.y-.46
+		for side in [-1,1]:
+			trim.block(x+side*1.93,.68,z,.105,1.36,.105,IRON)
+			_lights.block(x+side*1.93,1.41,z,.135,.105,.135,OCHRE)
+		if a.exit_kind=="van":
+			trim.block(x,.4,z,3.32,.74,.52,TEAL)
+			trim.block(x-.29,1.,z,2.74,.58,.5,STONE)
+			for side in [-1,1]: trim.drum(x+side,.18,z+.26,.23,.23,.23,IRON)
+		else:
+			trim.block(x,1.45,z,4,.15,.2,IRON)
+			for i in 6: trim.block(x-1.52+i*.61,1.45,z+.11,.28,.12,.03,OCHRE)
+	for p in sim.targets if sim.mission=="relay" else []:
+		trim.block(p.x,.32,p.y,.43,.68,.38,TEAL)
+		trim.block(p.x,.83,p.y,.035,.86,.035,IRON)
+		_lights.block(p.x,1.28,p.y,.063,.065,.063,OCHRE)
+	_lights.place()
+	_lights.tile(.0,.0,.02,.02,-.1,NAVY)
+	shadows.place()
+	for pair in [[paving,_paving,"Slabs"],[asphalt,_asphalt,"Roads"],[trim,_mat,"District markings"]]:
+		if not pair[0].points.is_empty(): pair[0].finish(self,pair[2],pair[1]).cast_shadow = 0

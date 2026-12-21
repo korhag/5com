@@ -44,11 +44,11 @@ static func preview(sim, id: int, cell: Vector2i) -> Dictionary:
 		return sim._no("No actions available")
 	if not sim._inside(cell) or (u.team == 0 and not sim.visible.has(cell)):
 		return sim._no("Choose a visible tile")
-	if u.pos.distance_squared_to(cell) > REACH*REACH:
-		return sim._no("Out of range • 5 tiles")
+	if u.pos.distance_squared_to(cell) > sim.throw_range*sim.throw_range:
+		return sim._no("Out of range • %d tiles" % sim.throw_range)
 	if not sim._sees(u.pos,cell):
 		return sim._no("View obstructed")
-	var info: Dictionary = sim._yes("Grenade", 1, 0, DAMAGE)
+	var info: Dictionary = sim._final_order(u,"Grenade",0,DAMAGE)
 	var area: Array[Vector2i] = []
 	var victims: Array[int] = []
 	var objects: Array[Vector2i] = []
@@ -72,7 +72,7 @@ static func preview(sim, id: int, cell: Vector2i) -> Dictionary:
 static func resolve(sim, id: int, cell: Vector2i, info: Dictionary, events: Array) -> void:
 	var u: Dictionary = sim.units[id]
 	u.grenades -= 1
-	events.append(sim._event("grenade",id,cell,"%s • Grenade" % u.name))
+	events.append(sim._event("grenade",id,cell,"%s • Grenade" % sim.label_for(u)))
 	# Apply the original footprint once, before fog or cover can change it.
 	var damaged := {}
 	for p in info.area:

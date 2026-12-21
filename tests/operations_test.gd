@@ -1,0 +1,68 @@
+extends "res://tests/orders_test.gd"
+
+const Generator = preload("res://generator.gd")
+
+func run():
+	pictures = "--pictures" in OS.get_cmdline_user_args() and DisplayServer.get_name()!="headless"
+	game = preload("res://main.tscn").instantiate()
+	game.save_path = "user://deployment_%d.dat"%Time.get_ticks_usec()
+	game.settings_path = game.save_path+".cfg"
+	root.add_child(game)
+	game.set_process(false)
+	game.qa = "res://screens"
+	await process_frame
+	var gen := Generator.new()
+	for i in 3:
+		var rules := Generator.DEFAULTS.duplicate()
+		rules.size = [48,96,192][i]
+		rules.setting = ["indoor","mixed","outdoor"][i]
+		rules.mission = ["relay","clear","case"][i]
+		var design := gen.generate(200+i,rules)
+		var started := Time.get_ticks_msec()
+		game.begin(false,false,design)
+		s = game.sim
+		check(s.layout==design and game.fog.data.get_width()==rules.size,"load the exact layout")
+		game.move_view(.1)
+		game.update_mouse(Vector2.ZERO)
+		var middle := Vector2.ZERO
+		for id in 4: middle += game.project(game.point(s.units[id].pos))*.25
+		var target:Vector2 = game.project(game.point(game.objective()))
+		check(absf(target.x-middle.x)<1. and target.y<middle.y,"opening objective faces up")
+		await sync()
+		print(rules.setting," deployment ",Time.get_ticks_msec()-started," ms")
+		await picture("mission_"+rules.setting)
+		if i==0:
+			game.checkpoint()
+			var before:Dictionary = s.dump()
+			game.title()
+			game.begin(true)
+			s = game.sim
+			check(s.dump()==before,"restore generated layout after title")
+			view(game.point(s.units[4].pos),12.)
+			s.units[0].pos = s.units[4].pos+Vector2i(0,2)
+			await sync()
+			game.hover = s.units[4].pos
+			await picture("mission_guard")
+		if i==2 and pictures:
+			game.qa = ""
+			started = Time.get_ticks_msec()
+			for j in 60:
+				game.goal.x += .04
+				game._process(.016)
+				await process_frame
+			print("Large board pan • ",(Time.get_ticks_msec()-started)/60.," ms/frame")
+	game.title()
+	game.handle("start")
+	var fresh:Dictionary = game.sim.layout
+	game.handle("start")
+	check(fresh.id!=game.sim.layout.id and Generator.signature(fresh)!=Generator.signature(game.sim.layout),"fresh deploy and play again")
+	game.sim.outcome = "victory"
+	game.enqueue([])
+	check(game.screen=="victory","empty final batch opens debrief")
+	game.sound.set_mute(true)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(game.save_path))
+	await process_frame
+	await process_frame
+	done = true
+	print("Operations • ",counts," checks • ",failures," failures")
+	quit(int(failures>0))

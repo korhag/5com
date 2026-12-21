@@ -209,7 +209,16 @@ ROLE = {
  'medic': ('496661','454847','303d3d','8f5d45','261f1c',.96),
  'engineer': ('60604c','5d5542','433e31','b48262','433429',1.03)
 }
-def sculpt(role,hostile,low):
+DOCK = {
+    'lookout': ('engineer','70422e','d8a452'),
+    'gunman': ('medic','442f34','b34035'),
+    'buyer': ('medic','343e56','9f81c5'),
+    'broker': ('engineer','4d4260','e6c986'),
+    'porter': ('engineer','ac7931','e4c26e'),
+    'shopper': ('medic','547c74','d4bfa3'),
+}
+
+def sculpt(role,hostile,low,dock=None):
     m=Mesh(low)
     R,P,B,A,T=m.rings,m.patch,m.ball,m.bar,m.tube
     coat,pants,vest,skin,hair,build=ROLE[role]
@@ -217,6 +226,10 @@ def sculpt(role,hostile,low):
         coat,pants,vest,skin,hair='62403a','474443','352f30','a37654','3d322b'
     badge='9f4032' if hostile else '558694'
     trim='bb6043' if hostile else '75b0bc'
+    if dock:
+        _,coat,badge=DOCK[dock]
+        trim=badge
+        vest=shade(coat,.8)
     colorbag=shade(vest,1.31)
     if role=='medic': colorbag='d0c4a7' if not hostile else '938677'
     def torso(p):
@@ -227,45 +240,46 @@ def sculpt(role,hostile,low):
           (112,35,25,-.2,.96),(124,38,26,-.4,.89),(136,41,26,0,1.01),
           (142,44,22,0,1.12),(145,39,18,0,1.15),(148,23,16,0,.94)]
     R([(y,w*build,d,z,0,k) for y,w,d,z,k in rows],coat,torso,18,.89,.035)
-    R([(107,34*build,26,-1,0,.72),(110,36*build,28,-1),(118,36*build,28,-1),
-       (122,39*build,29,-1,0,.94),(135,41*build,29,-1),(139,36*build,26,-1)],vest,torso,16,.68,.018)
-    # Reinforced vest, straps and utility belt, in visibly different materials.
-    R([(98,37*build,26,0,0,.67),(99,38*build,27),(104,37*build,27),(105,36*build,25)],LEATHER,torso,16,.68)
-    P((0,101,-13.6),(7,4.1,1.8),METAL,'spine')
-    P((0,129,-15),(21*build,17,3),shade(vest,1.18),'chest')
-    if not low:
-        for yy in (126,130,134):
-            P((0,yy,-16.56),(19,1.1,1),shade(vest,1.39),'chest')
-        for i in range(-2,3):
-            x=i*6.1*build
-            z=-17+abs(i)**2*.67
-            P((x,112,z),(5.9,13,5),shade(vest,1.16+.07*(i%2)),torso)
-            P((x,116,z-2.7),(4.8,3.9,1),shade(coat,.85),torso)
-    for s in [-1,1]:
-        P((s*17*build,99,-4),(6,10,11),shade(LEATHER,1.16),'hips')
-        A((s*11*build,131,-13),(s*13*build,146,-5),5,3,shade(vest,1.25),'chest')
-        A((s*13*build,146,-5),(s*13*build,145,8),5,3,shade(vest,1.14),'chest')
-        if not low:P((s*11.7*build,137,-10.6),(4.6,3.1,2.5),METAL,'chest')
-    # Pack and split lid. Scout travels light, engineer carries a rolled blanket.
-    span={'scout':21,'medic':31,'engineer':29,'rifleman':27}[role]
-    height={'scout':24,'medic':34,'engineer':35,'rifleman':28}[role]
-    P((0,125,18),(span,height,14),colorbag,'chest',.52,n=12)
-    P((0,123,25),(span-5,height*.62,6),shade(colorbag,.9),'chest',.46)
-    P((0,124+height*.36,20),(span+2,height*.27,15),shade(colorbag,1.08),'chest',.5)
-    for s in [-1,1]:
-        P((s*span*.33,124,27.6),(2.1,height*.85,1.3),LEATHER,'chest')
+    if not dock:
+        R([(107,34*build,26,-1,0,.72),(110,36*build,28,-1),(118,36*build,28,-1),
+           (122,39*build,29,-1,0,.94),(135,41*build,29,-1),(139,36*build,26,-1)],vest,torso,16,.68,.018)
+        # Reinforced vest, straps and utility belt, in visibly different materials.
+        R([(98,37*build,26,0,0,.67),(99,38*build,27),(104,37*build,27),(105,36*build,25)],LEATHER,torso,16,.68)
+        P((0,101,-13.6),(7,4.1,1.8),METAL,'spine')
+        P((0,129,-15),(21*build,17,3),shade(vest,1.18),'chest')
         if not low:
-            P((s*span*.33,129,28.2),(3.3,3.9,1.3),METAL,'chest')
-            P((s*span*.33,125,28.5),(1.5,8,.7),shade(LEATHER,.82),'chest')
-    if role=='medic':
-        P((0,123,28.15),(12,3,1),badge,'chest')
-        P((0,123,28.18),(3,12,1),badge,'chest')
-    else:
-        P((0,126,28.4),(10,3.4,.7),badge,'chest')
-    if role=='engineer':
-        A((-18,143,19),(18,143,19),9,9,'8e7850','chest',12,1)
-        for x in [-11,11]:
-            A((x-1,143,19),(x+1,143,19),9.4,9.4,INK,'chest',10,1)
+            for yy in (126,130,134):
+                P((0,yy,-16.56),(19,1.1,1),shade(vest,1.39),'chest')
+            for i in range(-2,3):
+                x=i*6.1*build
+                z=-17+abs(i)**2*.67
+                P((x,112,z),(5.9,13,5),shade(vest,1.16+.07*(i%2)),torso)
+                P((x,116,z-2.7),(4.8,3.9,1),shade(coat,.85),torso)
+        for s in [-1,1]:
+            P((s*17*build,99,-4),(6,10,11),shade(LEATHER,1.16),'hips')
+            A((s*11*build,131,-13),(s*13*build,146,-5),5,3,shade(vest,1.25),'chest')
+            A((s*13*build,146,-5),(s*13*build,145,8),5,3,shade(vest,1.14),'chest')
+            if not low:P((s*11.7*build,137,-10.6),(4.6,3.1,2.5),METAL,'chest')
+        # Pack and split lid. Scout travels light, engineer carries a rolled blanket.
+        span={'scout':21,'medic':31,'engineer':29,'rifleman':27}[role]
+        height={'scout':24,'medic':34,'engineer':35,'rifleman':28}[role]
+        P((0,125,18),(span,height,14),colorbag,'chest',.52,n=12)
+        P((0,123,25),(span-5,height*.62,6),shade(colorbag,.9),'chest',.46)
+        P((0,124+height*.36,20),(span+2,height*.27,15),shade(colorbag,1.08),'chest',.5)
+        for s in [-1,1]:
+            P((s*span*.33,124,27.6),(2.1,height*.85,1.3),LEATHER,'chest')
+            if not low:
+                P((s*span*.33,129,28.2),(3.3,3.9,1.3),METAL,'chest')
+                P((s*span*.33,125,28.5),(1.5,8,.7),shade(LEATHER,.82),'chest')
+        if role=='medic':
+            P((0,123,28.15),(12,3,1),badge,'chest')
+            P((0,123,28.18),(3,12,1),badge,'chest')
+        else:
+            P((0,126,28.4),(10,3.4,.7),badge,'chest')
+        if role=='engineer':
+            A((-18,143,19),(18,143,19),9,9,'8e7850','chest',12,1)
+            for x in [-11,11]:
+                A((x-1,143,19),(x+1,143,19),9.4,9.4,INK,'chest',10,1)
     # Trouser folds are part of the continuous mesh crossing the knee.
     for s,side in [(-1,'L'),(1,'R')]:
         x=s*9
@@ -321,15 +335,16 @@ def sculpt(role,hostile,low):
         if not low:
             for i in range(4):
                 B((s*(6.2+i*1.8),121.3,-28.4),(2.3,6.8,3.3),shade(LEATHER,1.27),hand,6,3)
-    # A simple dark silhouette shared by the squad, parented to chest.
-    P((0,123,-25),(43,6.8,6.2),INK,'carry',.29,-.08)
-    P((15,122,-25),(26,5.5,6.4),shade(vest,1.11),'carry',.42,-.08)
-    A((23,121,-25),(42,119.5,-25),3,3,'242729','carry')
-    P((-24,125,-25),(13,8,5),'383a38','carry',.59,-.08)
-    P((-4,119,-25),(6.1,10,4),'292b2c','carry')
-    if not low:
-        A((-18,127,-25),(7,125,-25),1,3,'686961','carry')
-        A((-18,127,-25),(-15,144,-8),3,2.4,'766856','chest')
+    if dock not in ('porter','shopper'):
+        # A simple dark silhouette shared by the squad, parented to chest.
+        P((0,123,-25),(43,6.8,6.2),INK,'carry',.29,-.08)
+        P((15,122,-25),(26,5.5,6.4),shade(vest,1.11),'carry',.42,-.08)
+        A((23,121,-25),(42,119.5,-25),3,3,'242729','carry')
+        P((-24,125,-25),(13,8,5),'383a38','carry',.59,-.08)
+        P((-4,119,-25),(6.1,10,4),'292b2c','carry')
+        if not low:
+            A((-18,127,-25),(7,125,-25),1,3,'686961','carry')
+            A((-18,127,-25),(-15,144,-8),3,2.4,'766856','chest')
     neckwear(m,role,skin,coat,hostile)
     sculpt_head(m,role,skin,hair,hostile)
     return m
@@ -414,7 +429,14 @@ def sculpt_head(m,role,skin,hair,hostile):
         R([(165.4,18.9,21.4,-3),(166.9,18.9,21.3,-3)],'22272b',h,16,.97,0,-.19)
         B((-4,171,-12.3),(2.55,3.22,1.24),METAL,h)
 
+def dock_cast():
+    for key,(role,_,_) in DOCK.items():
+        for low in [False,True]:
+            name='dock_'+key+('_far' if low else '')
+            sculpt(role,False,low,key).export(OUT/(name+'.glb'))
+
 if __name__=='__main__':
+    dock_cast()
     OUT.mkdir(exist_ok=True)
     for job in ROLE:
         for enemy in [False,True]:

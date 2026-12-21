@@ -23,6 +23,11 @@ func _initialize() -> void:
 	_fog_memory()
 	_unseen_movement()
 	_specials()
+	_finishing_orders()
+	_overwatch()
+	_crossfire()
+	_patrol_alert()
+	_officers()
 	_crane_and_objectives()
 	_roundtrip()
 	_defeat()
@@ -70,6 +75,9 @@ func _cover_and_visibility() -> void:
 			"near faces of contiguous walls visible without showing interior")
 	_check(_has(s.act(0,"attack",wall),"prop") and s.props[wall].hp == 1 and
 			not s.visible.has(far), "first damage leaves wall intact")
+	_check(not s.can_order(0) and s.act(0,"attack",wall).is_empty(),"fire at cover ends orders")
+	s.end_turn()
+	s.end_turn()
 	s.act(0,"attack",wall)
 	_check(s.visible.has(far) and s.props[wall].hp == 0, "broken wall reveals interior")
 	s.end_turn()
@@ -152,11 +160,158 @@ func _specials() -> void:
 	events = s.act(3,"special",Vector2i(13,24))
 	_check(_has(events,"prop") and not s._solid(Vector2i(13,24)), "engineer clears")
 	s.act(1,"special",s.units[1].pos)
-	_check(s.units[1].reserve and s.units[1].ap == 0, "reserve consumes AP")
+	_check(s.units[1].reactions==2 and s.units[1].ap == 0, "Arda reserves both AP")
 	s.end_turn()
 	events = s.act(4,"move",Vector2i(10,21))
-	_check(_has(events,"attack") and not s.units[1].reserve, "reaction on movement")
-	_check(not _has(s.act(4,"move",Vector2i(10,22)),"attack"), "only one reaction")
+	_check(_has(events,"attack") and s.units[1].reactions==1, "reaction on movement")
+	_check(_has(s.act(4,"move",Vector2i(10,22)),"attack") and s.units[1].reactions==0, "second order spends the second shot")
+
+func _finishing_orders() -> void:
+	for order in ["attack","grenade"]:
+		var s := Sim.new()
+		s.case_cell = s.units[0].pos
+		var target: Vector2i = Vector2i(10,24)
+		_check(s.preview(0,"interact",s.case_cell).ok,"case initially available")
+		_check(s.preview(0,order,target).get("ends_turn",false),"finishing warning "+order)
+		s.act(0,order,target)
+		_check(not s.can_order(0) and s.interaction_cell(0)==s.INVALID and s.act(0,"interact",s.case_cell).is_empty(),"finish blocks free pickup "+order)
+		var loaded := Sim.new()
+		_check(loaded.restore(s.dump()) and not loaded.can_order(0) and loaded.can_order(1),"finish survives save "+order)
+		loaded.end_turn()
+		loaded.end_turn()
+		_check(loaded.preview(0,"interact",loaded.case_cell).ok,"next turn restores free pickup")
+
+func _overwatch() -> void:
+	for id in 10:
+		var game := Sim.new()
+		if id>=4: game.end_turn()
+		var u:Dictionary = game.units[id]
+		var before := game.dump()
+		var order := game.preview(id,"overwatch",u.pos)
+		_check(order.ok and order.ends_turn and order.cost==2 and game.dump()==before,"manual preview "+u.name)
+		game.act(id,"overwatch",u.pos)
+		_check(u.reactions==(2 if id==1 else 1) and u.finished and not game.can_order(id),"arm "+u.name)
+		game.end_turn()
+		_check(u.reactions>0,"survives opponent turn")
+		game.end_turn()
+		_check(u.reactions==0 and u.ap==2 and not u.finished,"watch expires")
+	var s := Sim.new()
+	s.props.clear()
+	s.units[1].pos = Vector2i(5,21)
+	s.units[5].pos = Vector2i(1,17)
+	s._refresh(true)
+	s.act(1,"overwatch",s.units[1].pos)
+	s.end_turn()
+	var turns := s.act(5,"special",Vector2i(9,17))
+	var shots := turns.filter(func(e):return e.get("reaction",false))
+	_check(shots.size()==1 and s.units[1].reactions==1 and s.units[5].pos==Vector2i(9,17),"one shot on a long Sprint")
+	_check(s.units[5].ap==1 and s.can_order(5),"reaction does not close mover's turn")
+	# A minimal arena cannot be a valid full-map checkpoint.
+	s.reset()
+	s.act(1,"overwatch",s.units[1].pos)
+	s.end_turn()
+	s.act(4,"move",Vector2i(10,21))
+	var resumed := Sim.new()
+	_check(resumed.restore(s.dump()) and resumed.units[1].reactions==1,"save the remaining reaction")
+	_check(s.act(4,"move",Vector2i(10,22))==resumed.act(4,"move",Vector2i(10,22)),"resumed reaction and RNG match")
+	s.reset()
+	s.act(1,"move",Vector2i(12,26))
+	s.act(1,"overwatch",s.units[1].pos)
+	_check(s.units[1].reactions==1,"moving costs one of Arda's shots")
+	var old := s.dump()
+	old.version = 2
+	for u in old.units:
+		u.reserve = u.reactions>0
+		u.erase("reactions")
+		u.erase("finished")
+	_check(resumed.restore(old) and resumed.units[1].reactions==1 and not resumed.can_order(1),"migrate old reserve")
+	s.reset()
+	s.end_turn()
+	_check(s.units.all(func(u):return u.reactions==0),"ending a turn never arms Overwatch")
+	s.act(4,"overwatch",s.units[4].pos)
+	s.end_turn()
+	var path := [Vector2i(11,26),Vector2i(11,25),Vector2i(11,24)]
+	_check(s.first_exposure(path)==path[1],"warn at first crossed tile")
+	s.visible.erase(s.units[4].pos)
+	_check(s.first_exposure(path)==s.INVALID,"hidden guard stays secret")
+
+func _crossfire() -> void:
+	var s := Sim.new()
+	for seed_value in [0,2]:
+		s.reset(seed_value)
+		s.props.clear()
+		s.units[0].pos = Vector2i(6,9)
+		s.units[0].hp = 4
+		s.carrier = 0
+		s.case_cell = s.units[0].pos
+		s.alarm = true
+		for k in 4: s.units[4+k].pos = Vector2i(5+k,3)
+		s._refresh(true)
+		s.end_turn()
+		for k in 4: s.act(4+k,"overwatch",s.units[4+k].pos)
+		s.end_turn()
+		var events := s.act(0,"move",Vector2i(6,5))
+		var shots := events.filter(func(e):return e.type=="attack")
+		_check(events[0].type=="move" and events[0].cell==Vector2i(6,8),"interrupt at first exposed step")
+		for i in shots.size():
+			_check(shots[i].id==4+i and shots[i].cell==Vector2i(6,8),"stable watcher order and tile")
+		if seed_value==0:
+			_check(shots.size()==4 and s.case_cell==Vector2i(6,5) and s.units[0].hp==4,"survivor finishes route")
+			_check(s.units.all(func(u):return u.reactions==0),"misses spend reactions")
+		else:
+			_check(_has(events,"down") and s.carrier==-1 and s.case_cell==Vector2i(6,8),"carrier drops case on trigger tile")
+			_check(shots.size()==3 and s.units[7].reactions==1 and s.alarm,"stop after killing shot")
+
+func _officers() -> void:
+	var s := Sim.new()
+	s.reset(42)
+	for u in s.units: u.grenades = 0
+	s.end_turn()
+	var events := s.ai_step()
+	_check(events[0].type=="order" and events[0].id==4 and s.known_mark(0),"officer identifies a visible priority")
+	_check(s.patrol_contacts==[s.units[0].pos,s.INVALID] and s.marks==[0,-1],"distant patrol did not hear the order")
+	_check(s.units[4].finished and s.units[4].ap==0,"officer shoots under the same rules")
+	var restored := Sim.new()
+	_check(restored.restore(s.dump()) and restored.marks==s.marks,"preserve priority on resume")
+	restored.visible.erase(restored.units[4].pos)
+	_check(not restored.known_mark(0),"conceal unobserved orders")
+	restored._hurt(4,99,[])
+	_check(restored.marks[0]<0 and not restored._ordered(5,1) and restored.units[5].hp>0,"officer loss cancels the flank")
+	restored.units[5].pos = Vector2i(30,29)
+	restored.marks[0] = 0
+	_check(restored._contact(5)==-1,"a priority alone never grants a firing solution")
+	var prior:Vector2i = s.units[5].pos
+	events = s.ai_step()
+	var origin := Vector2(s.units[4].pos-s.units[0].pos).normalized()
+	var before := absf(origin.cross(Vector2(prior-s.units[0].pos).normalized()))
+	var after := absf(origin.cross(Vector2(s.units[5].pos-s.units[0].pos).normalized()))
+	_check(_has(events,"move") and after>before and s.units[5].ap==1,"flanker spends AP to widen the angle")
+	_check(_has(s.ai_step(),"attack") and s.units[5].finished,"flanker has to spend the other action to fire")
+	for i in 3:
+		if s.team==1: s.ai_step()
+	_check(s.units[6].reactions==1 and s.units[6].finished,"third soldier covers the lane")
+	var door := s._distances(Vector2i(8,14),5)
+	_check(door.get(Vector2i(8,12))==4 and Vector2i(8,13) not in door,"formation follows the door, no diagonal squeezing")
+	s.end_turn()
+	_check(s.marks==[-1,-1],"old priority expires before issuing a new order")
+
+func _patrol_alert() -> void:
+	var s := Sim.new()
+	s._report(4,s.units[0].pos)
+	_check(s.patrol_contacts==[s.units[0].pos,s.INVALID],"independent contacts")
+	s.units[0].pos = Vector2i(9,10)
+	s._refresh()
+	s.preview(0,"interact",s.case_cell)
+	_check(not s.alarm,"case hover does not alert defenders")
+	s.act(0,"interact",s.case_cell)
+	_check(s.alarm and s.patrol_contacts==[s.CUSTOMS,s.CUSTOMS],"first pickup alerts both teams")
+	s.act(0,"move",Vector2i(9,8))
+	_check(s.patrol_contacts[0]!=s.case_cell,"hidden carrier does not report steps")
+	s._hurt(0,9,[])
+	var restored := Sim.new()
+	_check(restored.restore(s.dump()) and restored.alarm and restored.carrier==-1,"alarm persists after case drop and restore")
+	restored._report(8,Vector2i(18,9))
+	_check(restored.patrol_contacts==[Vector2i(18,9),Vector2i(18,9)],"patrol sighting shared after alarm")
 
 func _crane_and_objectives() -> void:
 	var s := Sim.new()
@@ -178,12 +333,15 @@ func _crane_and_objectives() -> void:
 	s.act(0,"move",Vector2i(9,8))
 	_check(s.case_cell == Vector2i(9,8), "case follows carrier")
 	s.units[0].hp = 1
+	s.units[6].pos = Vector2i(11,9)
+	s._refresh()
 	s.end_turn()
 	for i in range(10):
 		if s.carrier < 0:
 			break
-		s.units[6].ap = 2
 		s.act(6,"attack",s.units[0].pos)
+		s.end_turn()
+		s.end_turn()
 	_check(s.units[0].hp == 0 and s.carrier == -1 and s.case_cell == Vector2i(9,8),
 			"downed carrier drops recoverable case")
 	s.end_turn()

@@ -1,11 +1,17 @@
 extends Node
 ## Players are reused. Sample choice and pitch never consume a simulation roll.
 const BANK = preload("res://audio/bank.gd").GROUPS
+const LAYERS = {"thunder":[preload("res://audio/roll_a.wav"),preload("res://audio/roll_b.wav")],
+	"report":[preload("res://audio/report.wav")],"strike":[preload("res://audio/strike.wav")],
+	"whizz":[preload("res://audio/whizz.wav")]}
 const UI = ["open_radio","end_radio","click","turn","start","deny","restore"]
-const ROOM = "Customs interior"
+const ROOM = "Port interior"
+var interiors := {}
+var hall := Rect2i(6,7,7,6)
 const LEVEL_DB = {"open_radio":-15,"end_radio":-18,"attack":-5,"grenade":-5,"stone":-16,"board":-15,"steel":-17,
-	"gear":-26,"hit":-10,"wood":-11,"metal":-12,"glass":-12,"rubble":-12,
-	"crane":-9,"click":-18,"turn":-16,"start":-14,"deny":-16,"restore":-15}
+	"gear":-26,"hit":-9,"wood":-8,"metal":-8,"glass":-9,"rubble":-9,
+	"report":-9,"strike":-10,"whizz":-10,"scream":-11,
+	"crane":-9,"click":-18,"turn":-16,"start":-14,"deny":-16,"restore":-15,"thunder":-8}
 const MATERIAL = {"car":"metal","window":"glass","fence":"metal","wall":"rubble","stall":"wood","crate":"wood"}
 var levels := {"music":80,"ambient":80,"effects":80,"interface":80}
 var channels: Array[AudioStreamPlayer2D] = []
@@ -38,6 +44,24 @@ func radio_noise(frames:int) -> AudioStreamWAV:
 	sample.data = data
 	return sample
 
+# Short voiced cry with a sliding pitch, vibrato, breath and two vowel peaks.
+func distress() -> AudioStreamWAV:
+	var sample := AudioStreamWAV.new()
+	sample.format = AudioStreamWAV.FORMAT_16_BITS
+	sample.mix_rate = 22050
+	var data := PackedByteArray()
+	data.resize(30870)
+	var phase := 0.
+	for i in 15435:
+		var t := i/22050.
+		var hz := 335.+253.*smoothstep(0.,.14,t)-192.*smoothstep(.22,.67,t)+12.*sin(44.*t)
+		phase += TAU*hz/22050.
+		var envelope := smoothstep(0.,.07,t)*(1.-smoothstep(.28,.69,t))
+		var voice := .29*sin(phase)+.37*sin(2*phase)+.17*sin(3*phase)+.11*sin(5*phase)
+		data.encode_s16(i*2,int((voice+rng.randf_range(-.06,.06))*envelope*22600))
+	sample.data = data
+	return sample
+
 func _ready():
 	if DisplayServer.get_name()=="headless": return
 	if AudioServer.get_bus_index(ROOM)<0:
@@ -50,7 +74,7 @@ func _ready():
 		room.wet = .15
 		AudioServer.add_bus_effect(bus,room)
 		owns_bus = true
-	squelch = {"open_radio":radio_noise(4500),"end_radio":radio_noise(2100)}
+	squelch = {"open_radio":radio_noise(4500),"end_radio":radio_noise(2100),"scream":distress()}
 	ambience = loop_track(preload("res://audio/quayside.wav"))
 	rain = loop_track(preload("res://audio/rain.wav"))
 	music = loop_track(preload("res://audio/last_light.wav"))
@@ -86,22 +110,24 @@ func mix_loop(player:AudioStreamPlayer,group:String,base:float,dt:float):
 		player.volume_db = move_toward(player.volume_db,base+linear_to_db(levels[group]/80.),40*dt)
 
 func variant(key:String) -> AudioStreamWAV:
-	var count:int = BANK[key].size()
+	var clips:Array = LAYERS[key] if key in LAYERS else BANK[key]
+	var count:int = clips.size()
 	var next := rng.randi_range(0,count-1)
 	if count>1 and last.get(key)==next: next = (next+1)%count
 	last[key] = next
-	return BANK[key][next]
+	return clips[next]
 
 func cue(key:String, screen_point:=Vector2.INF, cell:=Vector2i(-1,-1)):
 	if muted or channels.is_empty(): return
 	var group := "interface" if key in UI else "effects"
+	if key=="thunder": group = "ambient"
 	if levels[group]==0: return
 	var player := channels[index]
 	index = (index+1)%channels.size()
 	var center := get_viewport().get_visible_rect().size*.5
 	player.position = center if screen_point==Vector2.INF else screen_point.clamp(-center,3*center)
 	player.max_distance = center.x*3.
-	player.bus = ROOM if Rect2i(6,7,7,6).has_point(cell) else "Master"
+	player.bus = ROOM if hall.has_point(cell) or cell in interiors else "Master"
 	player.stream = squelch[key] if key in squelch else variant(key)
 	player.volume_db = LEVEL_DB[key]+linear_to_db(levels[group]/100.)
 	player.pitch_scale = rng.randf_range(.97,1.03) if key in UI or key in ["attack","grenade"] else rng.randf_range(.86,1.04)

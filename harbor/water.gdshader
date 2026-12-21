@@ -3,8 +3,10 @@ render_mode unshaded, cull_back;
 
 uniform sampler2D swell : repeat_enable, filter_linear_mipmap;
 uniform float fine_wave = 0.0;
-uniform vec3 shallows : source_color = vec3(0.159,0.29,0.31);
-uniform vec3 deep : source_color = vec3(0.095,0.173,0.21);
+uniform float width = 32.;
+uniform float lightning = 0.;
+uniform vec3 shallows : source_color = vec3(0.072,0.18,0.245);
+uniform vec3 deep : source_color = vec3(0.031,0.083,0.154);
 uniform vec3 seafoam : source_color = vec3(0.60,0.68,0.69);
 varying vec2 position;
 
@@ -14,8 +16,8 @@ void vertex() {
 
 void fragment() {
 	vec2 p = position;
-	float coast = max(max(-0.5-p.y, p.x-31.5), max(-22.6-p.x, p.y-54.5));
-	float t = TIME * 0.034;
+	float coast = max(max(-.5-p.y,p.x-width+.5),max(-.5-p.x,p.y-width+.5));
+	float t = TIME * 0.057;
 	vec2 aligned = vec2(p.x*0.73 - p.y*0.68, p.x*0.68 + p.y*0.73);
 	float ripple = texture(swell, aligned * vec2(0.092,0.39) + vec2(t,-t)).r;
 	float wash = texture(swell, aligned * vec2(0.057,0.134) - vec2(t*0.35,t*1.45)).r;
@@ -31,5 +33,6 @@ void fragment() {
 	float drift = smoothstep(.52,.84,crest)*smoothstep(.29,.55,wash);
 	shimmer += drift*(.08+.13*under_pier);
 	base += vec3(.22,.16,.075)*smoothstep(.37,.82,wash)*smoothstep(.64,.75,ripple);
-	ALBEDO = mix(base, seafoam, max(edge*0.6,shimmer));
+	ALBEDO = mix(base*vec3(.49,.57,.69),seafoam*.76,max(edge*.52,shimmer));
+	ALBEDO += vec3(.44,.67,.96)*lightning*(.08+shimmer+drift*.63);
 }

@@ -101,8 +101,13 @@ func _choose() -> Array:
 		var distance: float = u.pos.distance_to(goal)
 		var cells := s.moves(id)
 		for cell in cells:
+			# Escorts hold the approach. Do not occupy the carrier's berth.
+			if cell in s.exits and id!=s.carrier:
+				continue
 			if cells[cell] != 1:
 				continue
+			if id==s.carrier and cell in s.exits:
+				return [id,"move",cell]
 			var remaining: float = cell.distance_to(goal)
 			if remaining < distance:
 				distance = remaining

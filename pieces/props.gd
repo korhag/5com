@@ -28,7 +28,7 @@ func build(kind: String, axis: String, hp: int, max_hp: int, variant: int, corne
 	m.finish = kind
 	if axis == "z":
 		m.frame.basis = Basis(Vector3.UP, -PI*.5)
-	if hp <= 0 and kind in ["wall","car","stall","window","crate","fence"]:
+	if hp <= 0 and kind in ["wall","car","stall","window","crate","fence","drum"]:
 		_rubble(kind)
 		return
 	match kind:
@@ -37,6 +37,23 @@ func build(kind: String, axis: String, hp: int, max_hp: int, variant: int, corne
 		"fence": _fence()
 		"stall": _stall()
 		"car": _car()
+		"drum":
+			_shade(.61,.61,.8)
+			m.wheel(Vector3(0,.39,0),.297,.77,Color("be452a"),Basis.IDENTITY,16)
+			for y in [.04,.23,.57,.76]:
+				m.wheel(Vector3(0,y,0),.31,.036,IRON,Basis.IDENTITY,16)
+			m.wheel(Vector3(0,.41,0),.304,.125,Color("ffd077"),Basis.IDENTITY,16)
+		"aid":
+			m.box(Vector3(0,1,0),Vector3(.56,.53,.42),Color("eee2ce"))
+			for side in [-1,1]:
+				var center := Vector3(0,1,.222*side)
+				m.box(center,Vector3(.12,.4,.023),Color("c23329"))
+				m.box(center,Vector3(.4,.12,.023),Color("c23329"))
+		"table":
+			m.box(Vector3(0,.49,0),Vector3(.89,.075,.66),WOOD)
+			for x in [-.34,.34]:
+				for z in [-.22,.22]: m.box(Vector3(x,.23,z),Vector3(.045,.48,.045),IRON)
+			m.box(Vector3(-.24,.54,.16),Vector3(.26,.018,.19),CREAM)
 		"case": _case()
 		"crane": _control()
 		"container": _container()
